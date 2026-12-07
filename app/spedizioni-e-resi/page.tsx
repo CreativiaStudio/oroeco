@@ -1,11 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Truck, RotateCcw, ShieldCheck, Box, Clock } from "lucide-react";
+import { RotateCcw, ShieldCheck, Store } from "lucide-react";
+import {
+  DECEMBER_PICKUP_ONLY,
+  OFFICIAL_STORE_HOURS,
+  STORE_CONTACT,
+} from "@/lib/brandPolicy";
 
 export const metadata: Metadata = {
-  title: "Spedizioni Assicurate & Resi — ORO&CO Gioielleria",
+  title: "Consegne, Ritiro in Sede e Resi — ORO&CO Gioielleria",
   description:
-    "Informazioni sulle spedizioni assicurate con portavalori, soglia di spedizione gratuita oltre 150€ e procedura di recesso entro 14 giorni.",
+    "Informazioni sulle consegne e sul ritiro in gioielleria a San Marzano sul Sarno (a dicembre spedizioni disattive, solo ritiro in sede) e sul reso entro 14 giorni.",
 };
 
 export default function SpedizioniResiPage() {
@@ -15,62 +20,91 @@ export default function SpedizioniResiPage() {
         {/* Header */}
         <div className="border-b border-[#E5E0D5] pb-8">
           <div className="inline-flex items-center gap-2 rounded-full bg-[#FAF8F5] px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-[#C5A059] border border-[#E5E0D5]">
-            <Truck className="h-4 w-4" />
-            <span>Logistica di Lusso &amp; Sicurezza</span>
+            <Store className="h-4 w-4" />
+            <span>Consegne e Ritiro in Sede</span>
           </div>
           <h1 className="mt-4 font-serif text-3xl sm:text-4xl lg:text-5xl font-semibold tracking-tight text-[#0A0A0A]">
-            Spedizioni Assicurate &amp; Diritto di Recesso
+            {DECEMBER_PICKUP_ONLY
+              ? "Ritiro in Gioielleria, Spedizioni & Resi"
+              : "Spedizioni Assicurate & Diritto di Recesso"}
           </h1>
           <p className="mt-3 text-sm text-graphite-soft">
-            Consegne blindate in tutta Italia · Reso garantito entro 14 giorni
+            {DECEMBER_PICKUP_ONLY
+              ? "A dicembre spedizioni disattive · Acquisto online attivo (anche a rate) con ritiro in gioielleria a San Marzano sul Sarno"
+              : "Consegne in tutta Italia · Reso garantito entro 14 giorni"}
           </p>
         </div>
 
+        {/* Avviso Dicembre */}
+        {DECEMBER_PICKUP_ONLY && (
+          <div className="mt-8 rounded-lg border border-[#C5A059]/60 bg-[#F7F3EC] p-6">
+            <div className="flex items-start gap-3.5">
+              <Store className="mt-0.5 h-6 w-6 shrink-0 text-[#9A7D43]" />
+              <div className="space-y-2">
+                <h2 className="font-serif text-xl font-semibold text-[#020202]">
+                  Avviso per il mese di dicembre: spedizioni disattive, solo ritiro in gioielleria
+                </h2>
+                <p className="text-sm leading-relaxed text-[#4E423E]">
+                  Per tutto il mese di dicembre abbiamo sospeso le spedizioni. Puoi comunque scegliere quello che preferisci sul sito, aggiungerlo al carrello e acquistarlo online — anche usando il pagamento a rate — ma il ritiro avviene esclusivamente in gioielleria, in Via Filippo Turati 30 a San Marzano sul Sarno.
+                </p>
+                <p className="text-xs text-[#4E423E]">
+                  Orari: {OFFICIAL_STORE_HOURS.compact}. Le spedizioni assicurate riprenderanno regolarmente dopo le feste.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Content */}
         <div className="prose prose-neutral max-w-none pt-10 text-graphite space-y-8 leading-relaxed">
-          {/* Section 1: Spedizioni */}
+          {/* Section 1: Spedizioni / Ritiro */}
           <section className="space-y-4">
             <h2 className="font-serif text-2xl font-semibold text-[#0A0A0A] flex items-center gap-2">
               <ShieldCheck className="h-6 w-6 text-[#C5A059]" />
-              <span>1. Spedizione Blindata &amp; Assicurata al 100%</span>
+              <span>1. Modalità di Consegna &amp; Ritiro in Gioielleria</span>
             </h2>
             <p className="text-sm">
-              Tutti i preziosi e gli orologi spediti dalla gioielleria ORO&amp;CO viaggiano con
-              copertura assicurativa integrale contro furto, smarrimento o danneggiamento durante il
-              trasporto.
+              {DECEMBER_PICKUP_ONLY
+                ? "Durante il mese di dicembre ogni acquisto effettuato sul sito viene preparato in gioielleria con astuccio, confezione regalo e certificato ufficiale di garanzia, pronto per essere ritirato direttamente al banco."
+                : "Tutti i preziosi e gli orologi spediti dalla gioielleria ORO&CO viaggiano con copertura assicurativa integrale contro furto, smarrimento o danneggiamento durante il trasporto."}
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
               <div className="rounded-lg border border-[#E5E0D5] bg-[#FAF8F5] p-4 space-y-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#C5A059] block">
-                  Costi di Spedizione
+                  {DECEMBER_PICKUP_ONLY ? "Ritiro in Sede" : "Costi di Spedizione"}
                 </span>
-                <p className="font-serif text-lg font-bold text-ink">Gratuita oltre 150 €</p>
+                <p className="font-serif text-lg font-bold text-ink">
+                  {DECEMBER_PICKUP_ONLY ? "Sempre Gratuito" : "Gratuita oltre 150 €"}
+                </p>
                 <p className="text-xs text-graphite-soft">
-                  Per ordini inferiori a 150,00 €, il contributo fisso per la spedizione assicurata è
-                  di soli 9,90 €.
+                  {DECEMBER_PICKUP_ONLY
+                    ? "Acquista online, anche a rate, e ritira gratis in Via Filippo Turati 30 a San Marzano sul Sarno."
+                    : "Per ordini inferiori a 150,00 €, il contributo fisso per la spedizione assicurata è di soli 9,90 €."}
                 </p>
               </div>
 
               <div className="rounded-lg border border-[#E5E0D5] bg-[#FAF8F5] p-4 space-y-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#C5A059] block">
-                  Tempi di Consegna
+                  {DECEMBER_PICKUP_ONLY ? "Spedizioni a Dicembre" : "Tempi di Consegna"}
                 </span>
-                <p className="font-serif text-lg font-bold text-ink">24 / 48 Ore</p>
+                <p className="font-serif text-lg font-bold text-ink">
+                  {DECEMBER_PICKUP_ONLY ? "Sospese a Dicembre" : "24 / 48 Ore"}
+                </p>
                 <p className="text-xs text-graphite-soft">
-                  Consegna rapida su tutto il territorio nazionale (72 ore per isole maggiori e zone
-                  remote) con tracciamento real-time.
+                  {DECEMBER_PICKUP_ONLY
+                    ? "Nessuna spedizione tramite corriere nel mese di dicembre: ti aspettiamo in gioielleria, aperti anche la domenica."
+                    : "Consegna rapida su tutto il territorio nazionale (72 ore per isole maggiori e zone remote) con tracciamento real-time."}
                 </p>
               </div>
 
               <div className="rounded-lg border border-[#E5E0D5] bg-[#FAF8F5] p-4 space-y-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#C5A059] block">
-                  Packaging Luxury
+                  Confezione Regalo
                 </span>
-                <p className="font-serif text-lg font-bold text-ink">Cofanetto Regalo</p>
+                <p className="font-serif text-lg font-bold text-ink">Astuccio e Garanzia</p>
                 <p className="text-xs text-graphite-soft">
-                  Ogni gioiello viene adagiato nel cofanetto ufficiale con nastro di raso, shopper di
-                  gioielleria e certificato di garanzia.
+                  Ogni gioiello viene consegnato nel cofanetto ufficiale con shopper di gioielleria e certificato di garanzia.
                 </p>
               </div>
             </div>
@@ -86,7 +120,7 @@ export default function SpedizioniResiPage() {
               Ai sensi dell&apos;art. 52 del D.Lgs. 206/2005 (Codice del Consumo), hai il diritto di
               recedere dal contratto di acquisto, senza alcuna penalità e senza specificarne il
               motivo, entro il termine di <strong>14 (quattordici) giorni</strong> decorrenti dal
-              giorno del ricevimento dei prodotti.
+              giorno del ritiro o del ricevimento dei prodotti.
             </p>
 
             <div className="rounded-lg border border-[#E5E0D5] p-5 space-y-3 bg-white">
@@ -99,15 +133,15 @@ export default function SpedizioniResiPage() {
                   <a href="mailto:info@oroeco.it" className="text-[#C5A059] underline">
                     info@oroeco.it
                   </a>{" "}
-                  o via WhatsApp al numero +39 340 373 7604 indicando il numero d&apos;ordine.
+                  o via WhatsApp al numero {STORE_CONTACT.whatsappDisplay} indicando il numero d&apos;ordine.
                 </li>
                 <li>
-                  <strong>Imballaggio:</strong> riponi il gioiello nel suo cofanetto originale
-                  completo di certificato gemmologico e sigillo di sicurezza intatto.
+                  <strong>Confezione:</strong> riponi il gioiello nel suo cofanetto originale
+                  completo di certificato di garanzia e sigillo intatto.
                 </li>
                 <li>
-                  <strong>Ritiro Assicurato:</strong> programmeremo il ritiro tramite nostro corriere
-                  fiduciario assicurato direttamente al tuo indirizzo.
+                  <strong>Riconsegna in sede:</strong> puoi riportare il prodotto direttamente in
+                  gioielleria a San Marzano sul Sarno o concordare la modalità di rientro con il nostro staff.
                 </li>
               </ol>
             </div>

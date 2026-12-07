@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { DECEMBER_PICKUP_ONLY } from "@/lib/brandPolicy";
 import type { CartItem, Product } from "@/types/product";
 
 /** Soglia di spedizione gratuita (euro). */
@@ -120,13 +121,15 @@ export function calculateTotals(items: CartItem[]): CartTotals {
     0,
   );
   const itemCount = items.reduce((total, item) => total + item.quantity, 0);
-  const freeShipping = subtotal >= FREE_SHIPPING_THRESHOLD || subtotal === 0;
+  const freeShipping =
+    DECEMBER_PICKUP_ONLY || subtotal >= FREE_SHIPPING_THRESHOLD || subtotal === 0;
   const shipping = freeShipping ? 0 : SHIPPING_COST;
-  const remainingForFreeShipping = Math.max(
-    0,
-    FREE_SHIPPING_THRESHOLD - subtotal,
-  );
-  const progress = Math.min(100, (subtotal / FREE_SHIPPING_THRESHOLD) * 100);
+  const remainingForFreeShipping = freeShipping
+    ? 0
+    : Math.max(0, FREE_SHIPPING_THRESHOLD - subtotal);
+  const progress = freeShipping
+    ? 100
+    : Math.min(100, (subtotal / FREE_SHIPPING_THRESHOLD) * 100);
 
   return {
     itemCount,

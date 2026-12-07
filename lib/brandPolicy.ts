@@ -18,6 +18,16 @@ export const IN_STORE_ONLY_BRAND_SLUGS = new Set<string>([
 
 export const REMOVED_BRAND_SLUGS = new Set<string>(["amen", "ducati"]);
 
+/** A dicembre le spedizioni sono disattive: acquisto online attivo (anche a rate) con ritiro solo in gioielleria. */
+export const DECEMBER_PICKUP_ONLY = true;
+
+export const DECEMBER_PICKUP_NOTICE = {
+  headline: "A dicembre spedizioni disattive: solo ritiro in gioielleria",
+  shortBar: "A dicembre spedizioni disattive · Acquista online e ritira in gioielleria",
+  detail:
+    "Per tutto il mese di dicembre le spedizioni sono disattive. Puoi comunque acquistare online — anche a rate — e venire a ritirare il tuo ordine direttamente in gioielleria, in Via Filippo Turati 30 a San Marzano sul Sarno.",
+} as const;
+
 export function isInStoreOnlyBrand(slug: string): boolean {
   return IN_STORE_ONLY_BRAND_SLUGS.has(slug.toLowerCase());
 }

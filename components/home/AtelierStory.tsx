@@ -46,7 +46,7 @@ export function AtelierStory() {
                   <strong className="font-semibold italic text-ink">
                     Speranza e Chiara Calabrese
                   </strong>{" "}
-                  danno vita al loro sogno inaugurando la &ldquo;Gioielleria Oro e...&rdquo;, la prima boutique di accessori di lusso nel centro storico di San Marzano sul Sarno. Da allora, grazie alla professionalità e all&apos;amore per il proprio lavoro, sono diventate un punto di riferimento imprescindibile nella zona. Da due generazioni familiari offre esclusive e lussuose collezioni di gioielleria e di orologeria.
+                  danno vita al loro sogno inaugurando la &ldquo;Gioielleria Oro e...&rdquo;, la prima gioielleria di accessori di lusso nel centro storico di San Marzano sul Sarno. Da allora, grazie alla professionalità e all&apos;amore per il proprio lavoro, sono diventate un punto di riferimento imprescindibile nella zona. Da due generazioni familiari offre esclusive e lussuose collezioni di gioielleria e di orologeria.
                 </p>
                 <blockquote className="border-l-2 border-gold pl-4 font-serif text-base font-semibold italic leading-snug text-ink sm:text-lg">
                   &ldquo;La nostra vera essenza, il cuore pulsante della nostra attività&rdquo;

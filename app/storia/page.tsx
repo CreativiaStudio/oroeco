@@ -13,7 +13,7 @@ import {
 import { PageHero } from "@/components/catalog/PageHero";
 import { SmartImage } from "@/components/ui/SmartImage";
 import { TrustBadges } from "@/components/home/TrustBadges";
-import { OFFICIAL_STORE_HOURS } from "@/lib/brandPolicy";
+import { DECEMBER_PICKUP_ONLY, OFFICIAL_STORE_HOURS } from "@/lib/brandPolicy";
 
 export const metadata: Metadata = {
   title: "La Nostra Storia — Gioielleria a San Marzano sul Sarno dal 1992",
@@ -55,7 +55,9 @@ const guarantees = [
     id: "spedizioni",
     icon: Truck,
     title: "Spedizioni e Resi",
-    text: "Spedizione assicurata e blindata in 24/48h, gratuita sopra i 150 €. Reso entro 14 giorni con rimborso garantito.",
+    text: DECEMBER_PICKUP_ONLY
+      ? "A dicembre le spedizioni sono disattive: puoi acquistare online, anche a rate, e ritirare gratuitamente in gioielleria a San Marzano sul Sarno. Reso garantito entro 14 giorni."
+      : "Spedizione assicurata in 24/48h, gratuita sopra i 150 €. Reso entro 14 giorni con rimborso garantito.",
   },
   {
     id: "pagamenti",
@@ -91,7 +93,7 @@ export default function StoriaPage() {
               <strong className="font-semibold italic text-ink">
                 Speranza e Chiara Calabrese
               </strong>{" "}
-              danno vita al loro sogno inaugurando la &ldquo;Gioielleria Oro e...&rdquo;, la prima boutique di accessori di lusso nel centro storico di San Marzano sul Sarno. Da allora, grazie alla professionalità e all&apos;amore per il proprio lavoro, sono diventate un punto di riferimento imprescindibile nella zona. Da due generazioni familiari offre esclusive e lussuose collezioni di gioielleria e di orologeria.
+              danno vita al loro sogno inaugurando la &ldquo;Gioielleria Oro e...&rdquo;, la prima gioielleria di accessori di lusso nel centro storico di San Marzano sul Sarno. Da allora, grazie alla professionalità e all&apos;amore per il proprio lavoro, sono diventate un punto di riferimento imprescindibile nella zona. Da due generazioni familiari offre esclusive e lussuose collezioni di gioielleria e di orologeria.
             </p>
             <blockquote className="border-l-2 border-gold pl-4 font-serif text-base font-semibold italic leading-snug text-ink sm:text-lg">
               &ldquo;La nostra vera essenza, il cuore pulsante della nostra attività&rdquo;

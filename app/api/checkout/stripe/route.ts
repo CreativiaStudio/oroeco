@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
+import { DECEMBER_PICKUP_ONLY } from "@/lib/brandPolicy";
 import { getServiceSupabase } from "@/lib/supabase";
 import {
   FREE_SHIPPING_THRESHOLD,
@@ -85,7 +86,11 @@ export async function POST(req: Request) {
     );
   }
 
-  const deliveryMethod = body.deliveryMethod === "pickup" ? "pickup" : "shipping";
+  const deliveryMethod = DECEMBER_PICKUP_ONLY
+    ? "pickup"
+    : body.deliveryMethod === "pickup"
+      ? "pickup"
+      : "shipping";
   const firstName = cleanStr(body.customer?.firstName, 60);
   const lastName = cleanStr(body.customer?.lastName, 60);
   const email = cleanStr(body.customer?.email, 120).toLowerCase();

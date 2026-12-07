@@ -4,7 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { CheckCircle2, Mail, MapPin, ShieldCheck, ShoppingBag } from "lucide-react";
-import { STORE_CONTACT } from "@/lib/brandPolicy";
+import { DECEMBER_PICKUP_ONLY, STORE_CONTACT } from "@/lib/brandPolicy";
 import { formatPrice } from "@/lib/utils";
 import { useCartStore } from "@/store/useCartStore";
 
@@ -72,7 +72,9 @@ function CheckoutSuccessContent() {
         <p className="mt-3 text-sm leading-relaxed text-graphite">
           {isPendingPayment
             ? "Il circuito di pagamento sta completando la contabilizzazione (es. PayPal con addebito bancario). Riceverai conferma automatica appena l'accredito sarà completato."
-            : "Abbiamo ricevuto correttamente il pagamento. Il nostro laboratorio di San Marzano sul Sarno sta preparando la tua confezione regalo ufficiale e il certificato di autenticità."}
+            : summary?.deliveryMethod === "pickup" || DECEMBER_PICKUP_ONLY
+              ? "Abbiamo ricevuto il pagamento. Prepariamo subito il tuo ordine con confezione regalo e certificato: appena è pronto ti avvisiamo noi per il ritiro in gioielleria, in Via Filippo Turati 30 a San Marzano sul Sarno."
+              : "Abbiamo ricevuto correttamente il pagamento. Stiamo preparando la tua confezione regalo ufficiale e il certificato di autenticità."}
         </p>
 
         {loading && (

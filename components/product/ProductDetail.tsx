@@ -13,9 +13,11 @@ import {
   ShieldCheck,
   ShoppingBag,
   Star,
+  Store,
   Truck,
   Award,
 } from "lucide-react";
+import { DECEMBER_PICKUP_ONLY } from "@/lib/brandPolicy";
 import { SmartImage } from "@/components/ui/SmartImage";
 import { cn, formatPrice } from "@/lib/utils";
 import { useCartStore } from "@/store/useCartStore";
@@ -260,11 +262,37 @@ export function ProductDetail({ product }: ProductDetailProps) {
             </button>
           </div>
 
+          {/* Avviso ritiro in gioielleria (Dicembre) */}
+          {DECEMBER_PICKUP_ONLY ? (
+            <div className="mt-6 rounded-sm border border-[#DEDEDE] bg-[#F7F3EC] p-4">
+              <div className="flex items-start gap-3">
+                <Store className="mt-0.5 h-4 w-4 shrink-0 text-gold" strokeWidth={1.6} />
+                <div className="space-y-1 text-xs leading-relaxed text-graphite">
+                  <p className="font-semibold text-ink">
+                    A dicembre solo ritiro in gioielleria
+                  </p>
+                  <p>
+                    Per tutto il mese di dicembre le spedizioni sono disattive. Puoi comunque mettere questo articolo nel carrello e acquistarlo online — anche pagando a rate — per poi venire a ritirarlo da noi in Via Filippo Turati 30, a San Marzano sul Sarno.
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
           {/* Vantaggi & Garanzia Ufficiale */}
           <div className="mt-8 grid gap-3 border-y border-line py-6 sm:grid-cols-3">
             <div className="flex items-center gap-2.5 text-xs text-graphite">
-              <Truck className="h-4 w-4 text-gold" strokeWidth={1.6} />
-              Spedizione assicurata
+              {DECEMBER_PICKUP_ONLY ? (
+                <>
+                  <Store className="h-4 w-4 text-gold" strokeWidth={1.6} />
+                  Ritiro gratuito in sede
+                </>
+              ) : (
+                <>
+                  <Truck className="h-4 w-4 text-gold" strokeWidth={1.6} />
+                  Spedizione assicurata
+                </>
+              )}
             </div>
             <div className="flex items-center gap-2.5 text-xs text-graphite">
               <Gift className="h-4 w-4 text-gold" strokeWidth={1.6} />

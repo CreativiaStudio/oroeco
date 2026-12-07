@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { FileText, ShieldCheck, Scale, Award } from "lucide-react";
+import { DECEMBER_PICKUP_ONLY } from "@/lib/brandPolicy";
 
 export const metadata: Metadata = {
   title: "Termini e Condizioni di Vendita — ORO&CO Gioielleria",
@@ -81,9 +82,18 @@ export default function TerminiCondizioniPage() {
               </div>
               <div className="rounded border border-[#E5E0D5] bg-[#FAF8F5] p-3 space-y-1">
                 <span className="font-bold text-[#0A0A0A]">Bonifico Bancario Anticipato</span>
-                <p className="text-graphite-soft">Spedizione avviata al momento dell&apos;effettivo accredito contabile.</p>
+                <p className="text-graphite-soft">
+                  {DECEMBER_PICKUP_ONLY
+                    ? "Ordine preparato per il ritiro in sede al momento dell'effettivo accredito contabile."
+                    : "Spedizione avviata al momento dell'effettivo accredito contabile."}
+                </p>
               </div>
             </div>
+            {DECEMBER_PICKUP_ONLY && (
+              <p className="rounded border border-[#C5A059]/50 bg-[#F7F3EC] p-3.5 text-xs leading-relaxed text-[#4E423E]">
+                <strong>Nota per il mese di dicembre:</strong> le spedizioni sono temporaneamente disattive. Tutti gli acquisti effettuati online — inclusi quelli con pagamento rateale — prevedono esclusivamente il ritiro gratuito presso la gioielleria ORO&amp;CO in Via Filippo Turati 30, San Marzano sul Sarno (SA).
+              </p>
+            )}
           </section>
 
           <section className="space-y-3">

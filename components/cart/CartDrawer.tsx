@@ -8,11 +8,13 @@ import {
   Plus,
   ShieldCheck,
   ShoppingBag,
+  Store,
   Trash2,
   Truck,
   X,
   CreditCard,
 } from "lucide-react";
+import { DECEMBER_PICKUP_ONLY, STORE_CONTACT } from "@/lib/brandPolicy";
 import { SmartImage } from "@/components/ui/SmartImage";
 import { cn, formatPrice } from "@/lib/utils";
 import {
@@ -87,13 +89,16 @@ export function CartDrawer() {
     setCheckoutPreviewOpen(true);
   };
 
-  const whatsappCheckoutHref = `https://wa.me/393518778689?text=${encodeURIComponent(
+  const whatsappCheckoutHref = `${STORE_CONTACT.whatsappHref}?text=${encodeURIComponent(
     [
       "Buongiorno ORO&co, desidero concludere il mio ordine con il servizio Concierge:",
       ...items.map(
         ({ product, quantity }) =>
           `• ${product.name} × ${quantity} — ${formatPrice(product.price * quantity)}`,
       ),
+      ...(DECEMBER_PICKUP_ONLY
+        ? [`Modalità: Ritiro in gioielleria (${STORE_CONTACT.address})`]
+        : []),
       `Totale: ${formatPrice(totals.total)}`,
     ].join("\n"),
   )}`;
@@ -149,36 +154,52 @@ export function CartDrawer() {
           </button>
         </div>
 
-        {/* Barra spedizione gratuita */}
+        {/* Barra modalità di consegna */}
         {items.length > 0 ? (
-          <div className="border-b border-line bg-pearl/70 px-6 py-4">
-            <p className="flex items-center gap-2 text-xs text-graphite">
-              <Truck className="h-4 w-4 text-gold" strokeWidth={1.6} />
-              {totals.freeShipping ? (
-                <span className="font-medium text-ink">
-                  Complimenti! Hai sbloccato la spedizione assicurata gratuita.
-                </span>
-              ) : (
-                <span>
-                  Aggiungi{" "}
-                  <strong className="text-ink">
-                    {formatPrice(totals.remainingForFreeShipping)}
-                  </strong>{" "}
-                  per la spedizione gratuita!
-                </span>
-              )}
-            </p>
-            <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-line">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-gold to-gold-bright transition-all duration-700 ease-out"
-                style={{ width: `${totals.progress}%` }}
-              />
+          DECEMBER_PICKUP_ONLY ? (
+            <div className="border-b border-line bg-[#F7F3EC] px-6 py-4">
+              <div className="flex items-start gap-2.5 text-xs leading-relaxed text-graphite">
+                <Store className="mt-0.5 h-4 w-4 shrink-0 text-gold" strokeWidth={1.6} />
+                <div>
+                  <p className="font-semibold text-ink">
+                    A dicembre spedizioni disattive: solo ritiro in gioielleria
+                  </p>
+                  <p className="mt-1 text-graphite">
+                    Puoi comunque acquistare online — anche a rate — e passare a ritirare il tuo ordine in Via Filippo Turati 30 a San Marzano sul Sarno.
+                  </p>
+                </div>
+              </div>
             </div>
-            <div className="mt-1.5 flex justify-between text-[0.62rem] uppercase tracking-[0.16em] text-graphite-soft">
-              <span>0 €</span>
-              <span>{formatPrice(FREE_SHIPPING_THRESHOLD)}</span>
+          ) : (
+            <div className="border-b border-line bg-pearl/70 px-6 py-4">
+              <p className="flex items-center gap-2 text-xs text-graphite">
+                <Truck className="h-4 w-4 text-gold" strokeWidth={1.6} />
+                {totals.freeShipping ? (
+                  <span className="font-medium text-ink">
+                    Complimenti! Hai sbloccato la spedizione assicurata gratuita.
+                  </span>
+                ) : (
+                  <span>
+                    Aggiungi{" "}
+                    <strong className="text-ink">
+                      {formatPrice(totals.remainingForFreeShipping)}
+                    </strong>{" "}
+                    per la spedizione gratuita!
+                  </span>
+                )}
+              </p>
+              <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-line">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-gold to-gold-bright transition-all duration-700 ease-out"
+                  style={{ width: `${totals.progress}%` }}
+                />
+              </div>
+              <div className="mt-1.5 flex justify-between text-[0.62rem] uppercase tracking-[0.16em] text-graphite-soft">
+                <span>0 €</span>
+                <span>{formatPrice(FREE_SHIPPING_THRESHOLD)}</span>
+              </div>
             </div>
-          </div>
+          )
         ) : null}
 
         {/* Righe */}
@@ -282,9 +303,9 @@ export function CartDrawer() {
               <Gift className="mt-0.5 h-4 w-4 shrink-0 text-gold" strokeWidth={1.6} />
               <p className="text-xs leading-relaxed text-graphite">
                 <span className="font-medium text-ink">
-                  Confezione regalo luxury inclusa
+                  Confezione regalo inclusa
                 </span>{" "}
-                in ogni ordine, con astuccio firmato e biglietto personalizzabile.
+                in ogni ordine, con astuccio firmato e biglietto su richiesta.
               </p>
             </div>
 
@@ -296,10 +317,12 @@ export function CartDrawer() {
                 </dd>
               </div>
               <div className="flex items-center justify-between text-graphite">
-                <dt>Spedizione assicurata</dt>
+                <dt>{DECEMBER_PICKUP_ONLY ? "Ritiro in gioielleria" : "Spedizione assicurata"}</dt>
                 <dd className="font-medium text-ink">
                   {totals.freeShipping ? (
-                    <span className="text-gold font-medium">Gratuita</span>
+                    <span className="text-gold font-medium">
+                      {DECEMBER_PICKUP_ONLY ? "Gratuito" : "Gratuita"}
+                    </span>
                   ) : (
                     formatPrice(totals.shipping)
                   )}
@@ -313,8 +336,8 @@ export function CartDrawer() {
               </div>
             </dl>
 
-            {/* Klarna / PayPal rate preview nel carrello */}
-            {totals.total >= 100 ? (
+            {/* Klarna / PayPal / Scalapay rate preview nel carrello */}
+            {totals.total >= 30 ? (
               <div className="mt-3 flex items-center justify-between rounded-sm border border-line bg-pearl/50 px-3 py-2 text-xs text-graphite">
                 <div className="flex items-center gap-1.5">
                   <CreditCard className="h-3.5 w-3.5 text-gold shrink-0" />
@@ -326,6 +349,8 @@ export function CartDrawer() {
                   <span className="text-pink-600">Klarna</span>
                   <span>·</span>
                   <span className="text-sky-700">PayPal</span>
+                  <span>·</span>
+                  <span className="text-[#0B2239]">Scalapay</span>
                 </div>
               </div>
             ) : null}

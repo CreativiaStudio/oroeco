@@ -15,7 +15,11 @@ import {
 import { PaymentLogos } from "@/components/layout/PaymentLogos";
 import { SmartImage } from "@/components/ui/SmartImage";
 import { trackBeginCheckout } from "@/lib/analytics";
-import { STORE_CONTACT } from "@/lib/brandPolicy";
+import {
+  DECEMBER_PICKUP_ONLY,
+  OFFICIAL_STORE_HOURS,
+  STORE_CONTACT,
+} from "@/lib/brandPolicy";
 import { cn, formatPrice } from "@/lib/utils";
 import {
   FREE_SHIPPING_THRESHOLD,
@@ -31,7 +35,9 @@ export function CheckoutForm() {
   const [mounted, setMounted] = useState(false);
   const items = useCartStore((s) => s.items);
 
-  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>("shipping");
+  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>(
+    DECEMBER_PICKUP_ONLY ? "pickup" : "shipping",
+  );
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
@@ -57,9 +63,14 @@ export function CheckoutForm() {
     setMounted(true);
   }, []);
 
+  const effectiveDeliveryMethod: DeliveryMethod = DECEMBER_PICKUP_ONLY
+    ? "pickup"
+    : deliveryMethod;
   const baseTotals = calculateTotals(mounted ? items : []);
   const shippingFee =
-    deliveryMethod === "pickup" || baseTotals.subtotal >= FREE_SHIPPING_THRESHOLD || baseTotals.subtotal === 0
+    effectiveDeliveryMethod === "pickup" ||
+    baseTotals.subtotal >= FREE_SHIPPING_THRESHOLD ||
+    baseTotals.subtotal === 0
       ? 0
       : SHIPPING_COST;
   const finalTotal = Number((baseTotals.subtotal + shippingFee).toFixed(2));
@@ -71,7 +82,7 @@ export function CheckoutForm() {
         ({ product, quantity }) =>
           `• ${product.name} × ${quantity} — ${formatPrice(product.price * quantity)}`,
       ),
-      `Modalità: ${deliveryMethod === "pickup" ? "Ritiro in gioielleria" : "Spedizione assicurata"}`,
+      `Modalità: ${effectiveDeliveryMethod === "pickup" ? "Ritiro in gioielleria (San Marzano sul Sarno)" : "Spedizione assicurata"}`,
       `Totale: ${formatPrice(finalTotal)}`,
     ].join("\n"),
   )}`;
@@ -94,7 +105,7 @@ export function CheckoutForm() {
             sku: product.sku,
             quantity,
           })),
-          deliveryMethod,
+          deliveryMethod: effectiveDeliveryMethod,
           customer: {
             firstName,
             lastName,
@@ -202,53 +213,72 @@ export function CheckoutForm() {
             <h2 className="font-serif text-lg uppercase tracking-[0.12em] text-ink">
               1. Modalità di Consegna
             </h2>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <button
-                type="button"
-                onClick={() => setDeliveryMethod("shipping")}
-                className={cn(
-                  "flex items-start gap-3 rounded-sm border p-4 text-left transition-colors",
-                  deliveryMethod === "shipping"
-                    ? "border-[#012236] bg-[#F7F3EC]"
-                    : "border-line bg-white hover:border-gold",
-                )}
-              >
-                <Truck className="mt-0.5 h-5 w-5 shrink-0 text-gold" />
-                <div>
-                  <p className="text-sm font-semibold text-ink">Spedizione Assicurata</p>
-                  <p className="mt-1 text-xs text-graphite">
-                    {baseTotals.subtotal >= FREE_SHIPPING_THRESHOLD
-                      ? "Gratuita (ordine sopra 150 €)"
-                      : `${formatPrice(SHIPPING_COST)} · Gratuita da 150 €`}
-                  </p>
+            {DECEMBER_PICKUP_ONLY ? (
+              <div className="mt-4 space-y-3">
+                <div className="flex items-start gap-3 rounded-sm border border-[#012236] bg-[#F7F3EC] p-4 text-left">
+                  <Store className="mt-0.5 h-5 w-5 shrink-0 text-gold" />
+                  <div>
+                    <p className="text-sm font-semibold text-ink">
+                      Ritiro in Gioielleria · Gratuito
+                    </p>
+                    <p className="mt-1 text-xs text-graphite">
+                      Via Filippo Turati 30, San Marzano sul Sarno (SA) · {OFFICIAL_STORE_HOURS.december}
+                    </p>
+                  </div>
                 </div>
-              </button>
+                <p className="rounded-sm border border-[#DEDEDE] bg-white px-4 py-3 text-xs leading-relaxed text-graphite">
+                  Per tutto il mese di dicembre le spedizioni sono disattive. Puoi completare l&apos;acquisto online adesso — anche scegliendo il pagamento a rate — e venire a ritirare il tuo ordine direttamente da noi in gioielleria.
+                </p>
+              </div>
+            ) : (
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setDeliveryMethod("shipping")}
+                  className={cn(
+                    "flex items-start gap-3 rounded-sm border p-4 text-left transition-colors",
+                    deliveryMethod === "shipping"
+                      ? "border-[#012236] bg-[#F7F3EC]"
+                      : "border-line bg-white hover:border-gold",
+                  )}
+                >
+                  <Truck className="mt-0.5 h-5 w-5 shrink-0 text-gold" />
+                  <div>
+                    <p className="text-sm font-semibold text-ink">Spedizione Assicurata</p>
+                    <p className="mt-1 text-xs text-graphite">
+                      {baseTotals.subtotal >= FREE_SHIPPING_THRESHOLD
+                        ? "Gratuita (ordine sopra 150 €)"
+                        : `${formatPrice(SHIPPING_COST)} · Gratuita da 150 €`}
+                    </p>
+                  </div>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => setDeliveryMethod("pickup")}
-                className={cn(
-                  "flex items-start gap-3 rounded-sm border p-4 text-left transition-colors",
-                  deliveryMethod === "pickup"
-                    ? "border-[#012236] bg-[#F7F3EC]"
-                    : "border-line bg-white hover:border-gold",
-                )}
-              >
-                <Store className="mt-0.5 h-5 w-5 shrink-0 text-gold" />
-                <div>
-                  <p className="text-sm font-semibold text-ink">Ritiro in Gioielleria</p>
-                  <p className="mt-1 text-xs text-graphite">
-                    Gratuito · Via Turati 30, San Marzano (SA)
-                  </p>
-                </div>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setDeliveryMethod("pickup")}
+                  className={cn(
+                    "flex items-start gap-3 rounded-sm border p-4 text-left transition-colors",
+                    deliveryMethod === "pickup"
+                      ? "border-[#012236] bg-[#F7F3EC]"
+                      : "border-line bg-white hover:border-gold",
+                  )}
+                >
+                  <Store className="mt-0.5 h-5 w-5 shrink-0 text-gold" />
+                  <div>
+                    <p className="text-sm font-semibold text-ink">Ritiro in Gioielleria</p>
+                    <p className="mt-1 text-xs text-graphite">
+                      Gratuito · Via Turati 30, San Marzano (SA)
+                    </p>
+                  </div>
+                </button>
+              </div>
+            )}
           </section>
 
           {/* Dati Cliente & Spedizione */}
           <section className="rounded-sm border border-[#DEDEDE] bg-white p-6">
             <h2 className="font-serif text-lg uppercase tracking-[0.12em] text-ink">
-              2. I Tuoi Dati {deliveryMethod === "shipping" ? "e Spedizione" : "di Contatto"}
+              2. I Tuoi Dati {effectiveDeliveryMethod === "shipping" ? "e Spedizione" : "di Contatto"}
             </h2>
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
               <div>
@@ -300,7 +330,7 @@ export function CheckoutForm() {
                 />
               </div>
 
-              {deliveryMethod === "shipping" && (
+              {effectiveDeliveryMethod === "shipping" && (
                 <>
                   <div className="sm:col-span-2">
                     <label className="block text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-graphite">
@@ -536,11 +566,13 @@ export function CheckoutForm() {
             </div>
             <div className="flex justify-between text-graphite">
               <dt>
-                {deliveryMethod === "pickup" ? "Ritiro in gioielleria" : "Spedizione assicurata"}
+                {effectiveDeliveryMethod === "pickup" ? "Ritiro in gioielleria" : "Spedizione assicurata"}
               </dt>
               <dd className="font-medium text-ink">
                 {shippingFee === 0 ? (
-                  <span className="text-gold">Gratuita</span>
+                  <span className="text-gold">
+                    {effectiveDeliveryMethod === "pickup" ? "Gratuito" : "Gratuita"}
+                  </span>
                 ) : (
                   formatPrice(shippingFee)
                 )}
@@ -567,7 +599,7 @@ export function CheckoutForm() {
             className="mt-6 flex h-14 w-full items-center justify-center gap-2 rounded-sm bg-[#020202] px-6 text-xs font-semibold uppercase tracking-[0.22em] text-white transition-colors hover:bg-gold disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Lock className="h-4 w-4" />
-            {submitting ? "Reindirizzamento sicuro…" : "Paga con Carta, PayPal, Apple Pay o Klarna"}
+            {submitting ? "Reindirizzamento sicuro…" : "Paga con Carta, PayPal, Apple Pay, Klarna o Scalapay"}
           </button>
 
           <a
