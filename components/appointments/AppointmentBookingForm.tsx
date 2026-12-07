@@ -19,6 +19,7 @@ import {
   getUpcomingScheduleDays,
   type AppointmentReferenteChoice,
 } from "@/lib/appointments";
+import { trackGenerateLead } from "@/lib/analytics";
 import { OFFICIAL_STORE_HOURS, STORE_CONTACT } from "@/lib/brandPolicy";
 import { cn } from "@/lib/utils";
 
@@ -178,6 +179,13 @@ export function AppointmentBookingForm({
         brand: data.booking.brand,
         referente: data.booking.referente,
         whatsappConfirmUrl: data.whatsappConfirmUrl,
+      });
+
+      trackGenerateLead({
+        leadType: "appointment",
+        service: data.booking.service,
+        brand: data.booking.brand,
+        bookingId: data.booking.id,
       });
     } catch {
       setErrorMsg("Errore di rete durante la prenotazione. Riprova tra un istante.");

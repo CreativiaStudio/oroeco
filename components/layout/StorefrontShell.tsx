@@ -8,6 +8,7 @@ import { CartDrawer } from "@/components/cart/CartDrawer";
 import { AccountDrawer } from "@/components/layout/AccountDrawer";
 import { CookieConsentBanner } from "@/components/legal/CookieConsentBanner";
 import { SmoothScrollProvider } from "@/components/motion/SmoothScrollProvider";
+import { AttributionTracker } from "@/components/tracking/AttributionTracker";
 
 export function StorefrontShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -20,6 +21,7 @@ export function StorefrontShell({ children }: { children: ReactNode }) {
 
   return (
     <SmoothScrollProvider>
+      <AttributionTracker />
       <Header />
       <main className="flex-1">{children}</main>
       <Footer />

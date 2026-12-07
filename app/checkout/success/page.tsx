@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { CheckCircle2, Mail, MapPin, ShieldCheck, ShoppingBag } from "lucide-react";
+import { trackPurchaseFromSession } from "@/lib/analytics";
 import { DECEMBER_PICKUP_ONLY, STORE_CONTACT } from "@/lib/brandPolicy";
 import { formatPrice } from "@/lib/utils";
 import { useCartStore } from "@/store/useCartStore";
@@ -27,6 +28,22 @@ function CheckoutSuccessContent() {
   useEffect(() => {
     clearCart();
   }, [clearCart]);
+
+  useEffect(() => {
+    if (!summary || summary.paymentStatus !== "paid" || !summary.orderNumber) return;
+    const dedupKey = `oroeco_tracked_purchase_${summary.orderNumber}`;
+    try {
+      if (window.sessionStorage.getItem(dedupKey)) return;
+      window.sessionStorage.setItem(dedupKey, "1");
+    } catch {
+      // ignore storage errors
+    }
+    trackPurchaseFromSession({
+      orderId: summary.orderNumber,
+      total: summary.amountTotal,
+      items: summary.lineItems,
+    });
+  }, [summary]);
 
   useEffect(() => {
     if (!sessionId) {

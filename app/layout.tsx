@@ -36,6 +36,9 @@ export const metadata: Metadata = {
     images: [{ url: "https://pub-b188305c4a244b49b7f08a50cfc80bd0.r2.dev/logo-oroeco.jpeg", width: 1600, height: 1600, alt: "ORO&CO Gioielleria" }],
   },
   robots: { index: true, follow: true },
+  verification: process.env.NEXT_PUBLIC_GSC_VERIFICATION?.trim()
+    ? { google: process.env.NEXT_PUBLIC_GSC_VERIFICATION.trim() }
+    : undefined,
   icons: { icon: "https://pub-b188305c4a244b49b7f08a50cfc80bd0.r2.dev/logo-oroeco.jpeg", apple: "https://pub-b188305c4a244b49b7f08a50cfc80bd0.r2.dev/logo-oroeco.jpeg" },
 };
 
@@ -45,8 +48,8 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-const GA4_ID = process.env.NEXT_PUBLIC_GA4_ID || "G-OROECO2026";
-const GTM_ID = process.env.NEXT_PUBLIC_GTM_ID;
+const GA4_ID = (process.env.NEXT_PUBLIC_GA4_ID || "").trim();
+const GTM_ID = (process.env.NEXT_PUBLIC_GTM_ID || "").trim();
 
 export default function RootLayout({
   children,
@@ -68,7 +71,9 @@ export default function RootLayout({
                 'analytics_storage': 'denied',
                 'functionality_storage': 'denied',
                 'personalization_storage': 'denied',
-                'wait_for_update': 500
+                'security_storage': 'granted',
+                'wait_for_update': 500,
+                'region': ['EEA']
               });
               gtag('set', 'ads_data_redaction', true);
               gtag('set', 'url_passthrough', true);
@@ -76,7 +81,7 @@ export default function RootLayout({
           }}
         />
 
-        {/* Google Tag Manager (opzionale) */}
+        {/* Google Tag Manager */}
         {GTM_ID ? (
           <Script
             id="gtm-script"
@@ -93,8 +98,8 @@ export default function RootLayout({
           />
         ) : null}
 
-        {/* Google Analytics 4 */}
-        {GA4_ID ? (
+        {/* Fallback diretto GA4 solo se GTM non è configurato (evita doppio conteggio page_view) */}
+        {!GTM_ID && GA4_ID ? (
           <>
             <Script
               src={`https://www.googletagmanager.com/gtag/js?id=${GA4_ID}`}
@@ -119,6 +124,16 @@ export default function RootLayout({
         ) : null}
       </head>
       <body className="flex min-h-screen flex-col bg-white antialiased">
+        {GTM_ID ? (
+          <noscript>
+            <iframe
+              src={`https://www.googletagmanager.com/ns.html?id=${GTM_ID}`}
+              height="0"
+              width="0"
+              style={{ display: "none", visibility: "hidden" }}
+            />
+          </noscript>
+        ) : null}
         <StorefrontShell>{children}</StorefrontShell>
       </body>
     </html>
