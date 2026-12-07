@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import "./globals.css";
 import { StorefrontShell } from "@/components/layout/StorefrontShell";
+import { getOrganizationAndWebsiteSchema } from "@/lib/schema";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://www.oroeco.it"),
@@ -122,6 +123,12 @@ export default function RootLayout({
             />
           </>
         ) : null}
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(getOrganizationAndWebsiteSchema()),
+          }}
+        />
       </head>
       <body className="flex min-h-screen flex-col bg-white antialiased">
         {GTM_ID ? (

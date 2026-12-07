@@ -6,6 +6,7 @@ import { ProductDetail } from "@/components/product/ProductDetail";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 import { ProductGrid } from "@/components/catalog/ProductGrid";
 import { getLiveAllApprovedProducts, getLiveProductBySlug } from "@/lib/liveCatalog";
+import { BASE_URL, getProductPageSchema } from "@/lib/schema";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,9 @@ export async function generateMetadata({
   return {
     title: `${product.name} — ${product.brand}`,
     description: product.shortDescription ?? product.description.slice(0, 155),
+    alternates: {
+      canonical: `${BASE_URL}/prodotto/${product.slug}`,
+    },
     openGraph: {
       title: `${product.name} — ${product.brand}`,
       description: product.shortDescription ?? product.description.slice(0, 155),
@@ -52,6 +56,12 @@ export default async function ProductPage({ params }: ProductPageProps) {
 
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(getProductPageSchema(product)),
+        }}
+      />
       <nav
         aria-label="Percorso"
         className="border-b border-line bg-pearl/50"
