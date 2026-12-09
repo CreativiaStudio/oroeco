@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
-  BarChart3,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   CheckCircle2,
   Eye,
   Globe,
@@ -11,6 +13,7 @@ import {
   MessageSquare,
   Phone,
   RefreshCw,
+  Search,
   ShieldCheck,
   ShoppingBag,
   ShoppingCart,
@@ -19,9 +22,20 @@ import {
   TrendingUp,
   Users,
 } from "lucide-react";
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { cn, formatPrice } from "@/lib/utils";
 
 type RangeOption = "launch" | "today" | "7d" | "30d" | "90d" | "all";
+type DetailTab = "pages" | "products" | "daily" | "brands";
 
 interface AnalyticsPayload {
   success: boolean;
@@ -34,6 +48,8 @@ interface AnalyticsPayload {
     productViews: number;
     addToCartCount: number;
     checkoutCount: number;
+    scrollEvents?: number;
+    formStartEvents?: number;
     onlinePurchases: number;
     storeSalesCount: number;
     totalRevenue: number;
@@ -53,6 +69,7 @@ interface AnalyticsPayload {
     consentUniqueVisitors: number;
     analyticsConsentRate: number;
     marketingConsentRate: number;
+    ga4SyncedAt?: string | null;
   };
   funnel: {
     visitors: number;
@@ -68,6 +85,7 @@ interface AnalyticsPayload {
     date: string;
     label: string;
     visitors: number;
+    sessions: number;
     pageViews: number;
     productViews: number;
     addToCart: number;
@@ -110,6 +128,7 @@ interface AnalyticsPayload {
   }>;
   trackingStatus: {
     firstPartyEnabled: boolean;
+    ga4Synced?: boolean;
     ga4Configured: boolean;
     gtmConfigured: boolean;
     metaCapiConfigured: boolean;
@@ -151,6 +170,16 @@ export function AdminAnalyticsSection() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Controlli serie visibili sul grafico a linee Recharts
+  const [showSessions, setShowSessions] = useState(true);
+  const [showPageViews, setShowPageViews] = useState(true);
+  const [showProductViews, setShowProductViews] = useState(true);
+
+  // Controlli tabella analitica interattiva stile Creativia ClientsTableView
+  const [detailTab, setDetailTab] = useState<DetailTab>("pages");
+  const [tableSearch, setTableSearch] = useState("");
+  const [sortDir, setSortDir] = useState<"desc" | "asc">("desc");
+
   const loadAnalytics = useCallback(async (selectedRange: RangeOption) => {
     setLoading(true);
     setError(null);
@@ -176,16 +205,54 @@ export function AdminAnalyticsSection() {
 
   const summary = data?.summary;
   const funnel = data?.funnel;
-  const maxDailyPv = Math.max(
-    1,
-    ...(data?.dailySeries || []).map((d) => d.pageViews),
-  );
+  const maxPageViews = Math.max(1, ...(data?.topPages || []).map((p) => p.views));
   const funnelMax = Math.max(
     1,
     funnel?.visitors || 0,
     funnel?.productVisitors || 0,
     funnel?.cartVisitors || 0,
   );
+
+  const filteredPages = useMemo(() => {
+    const q = tableSearch.trim().toLowerCase();
+    const list = (data?.topPages || []).filter((p) =>
+      !q ? true : p.path.toLowerCase().includes(q),
+    );
+    return [...list].sort((a, b) => (sortDir === "desc" ? b.views - a.views : a.views - b.views));
+  }, [data?.topPages, tableSearch, sortDir]);
+
+  const filteredProducts = useMemo(() => {
+    const q = tableSearch.trim().toLowerCase();
+    const list = (data?.topProducts || []).filter((p) =>
+      !q
+        ? true
+        : p.name.toLowerCase().includes(q) ||
+          p.sku.toLowerCase().includes(q) ||
+          p.brand.toLowerCase().includes(q),
+    );
+    return [...list].sort((a, b) =>
+      sortDir === "desc" ? b.views - a.views : a.views - b.views,
+    );
+  }, [data?.topProducts, tableSearch, sortDir]);
+
+  const filteredBrands = useMemo(() => {
+    const q = tableSearch.trim().toLowerCase();
+    const list = (data?.topBrands || []).filter((b) =>
+      !q ? true : b.brand.toLowerCase().includes(q),
+    );
+    return [...list].sort((a, b) =>
+      sortDir === "desc" ? b.views - a.views : a.views - b.views,
+    );
+  }, [data?.topBrands, tableSearch, sortDir]);
+
+  const filteredDaily = useMemo(() => {
+    const list = data?.dailySeries || [];
+    return [...list].sort((a, b) =>
+      sortDir === "desc" ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date),
+    );
+  }, [data?.dailySeries, sortDir]);
+
+  const toggleSort = () => setSortDir((d) => (d === "desc" ? "asc" : "desc"));
 
   return (
     <div className="space-y-6">
@@ -194,18 +261,18 @@ export function AdminAnalyticsSection() {
         <div>
           <p className="flex items-center gap-2 text-[0.65rem] font-bold uppercase tracking-[0.22em] text-[#C5A059]">
             <Activity className="h-3.5 w-3.5" />
-            Analytics E-Commerce &amp; Comportamento Utenti
+            Cruscotto Analytics GA4 + Telemetria Real-Time
           </p>
           <h2 className="mt-1 font-serif text-2xl font-bold text-ink">
             Statistiche &amp; Traffico Live
           </h2>
           <p className="mt-1 text-xs text-graphite">
-            Visite sullo store, funnel di conversione, canali di provenienza e carrelli reali da recuperare.
+            Dati reali dal lancio di lunedì 7 dicembre integrati con tracciamento continuo dello store e carrelli effettivi.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-sm border border-[#E5E0D5] bg-white p-1">
+          <div className="inline-flex flex-wrap rounded-sm border border-[#E5E0D5] bg-white p-1">
             {RANGE_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
@@ -240,43 +307,12 @@ export function AdminAnalyticsSection() {
         </div>
       ) : null}
 
-      {/* Riquadro trasparenza storico dal lancio 7 Dicembre */}
-      {data ? (
-        <div className="rounded-sm border border-[#E5E0D5] bg-[#FAF9F6] px-4 py-3.5 text-xs text-graphite">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="font-semibold text-ink">
-                Storico Visitatori Unici da Lunedì 7 Dicembre (via Banner Consensi GDPR):{" "}
-                <span className="text-[#9A7D43]">
-                  {summary?.consentUniqueVisitors ?? summary?.totalConsents ?? 0} visitatori unici
-                </span>
-              </p>
-              <p className="mt-0.5 text-[0.72rem] text-graphite-soft">
-                Il contatore interno delle singole pagine viste (tabella dedicata Supabase) è stato attivato oggi 9 dicembre alle 12:42: le nuove visite appaiono qui in tempo reale, mentre le visualizzazioni di pagina da lunedì 7 a oggi mattina restano consultabili in Google Analytics 4.
-              </p>
-            </div>
-            {data.consentsByDay.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {data.consentsByDay.slice(-5).map((d) => (
-                  <span
-                    key={d.date}
-                    className="rounded-sm border border-[#E5E0D5] bg-white px-2.5 py-1 text-[0.68rem] font-semibold text-ink"
-                  >
-                    {d.label}: <span className="text-[#9A7D43]">{d.uniqueVisitors}</span> visitatori
-                  </span>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-
-      {/* KPI Card Principali */}
+      {/* 4 KPI Cards in stile Creativia EcommerceMetricsCard */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <article className="rounded-sm border border-[#E5E0D5] bg-white p-5">
+        <article className="relative overflow-hidden rounded-sm border border-[#E5E0D5] bg-white p-5">
           <div className="flex items-start justify-between">
             <p className="text-[0.65rem] font-bold uppercase tracking-[0.16em] text-graphite-soft">
-              Visitatori Unici
+              Visitatori Unici Sito
             </p>
             <span className="grid h-9 w-9 place-items-center rounded-sm bg-[#F8F7F4] text-[#C5A059]">
               <Users className="h-4 w-4" />
@@ -286,16 +322,19 @@ export function AdminAnalyticsSection() {
             {summary ? summary.uniqueVisitors.toLocaleString("it-IT") : "—"}
           </p>
           <p className="mt-2 text-xs text-graphite">
-            {summary ? `${summary.uniqueSessions} sessioni · ${summary.pagesPerSession} pag/sessione` : "Sincronizzazione..."}
+            {summary
+              ? `${summary.uniqueSessions.toLocaleString("it-IT")} sessioni · ${summary.pagesPerSession} pag/sessione`
+              : "Sincronizzazione..."}
           </p>
+          <div className="absolute inset-x-0 bottom-0 h-1 bg-gradient-to-r from-[#C5A059] to-[#E5C885]" />
         </article>
 
-        <article className="rounded-sm border border-[#E5E0D5] bg-white p-5">
+        <article className="relative overflow-hidden rounded-sm border border-[#E5E0D5] bg-white p-5">
           <div className="flex items-start justify-between">
             <p className="text-[0.65rem] font-bold uppercase tracking-[0.16em] text-graphite-soft">
-              Visualizzazioni Pagina
+              Visualizzazioni &amp; Prodotti
             </p>
-            <span className="grid h-9 w-9 place-items-center rounded-sm bg-[#F8F7F4] text-[#C5A059]">
+            <span className="grid h-9 w-9 place-items-center rounded-sm bg-[#F8F7F4] text-[#012236]">
               <Eye className="h-4 w-4" />
             </span>
           </div>
@@ -303,11 +342,14 @@ export function AdminAnalyticsSection() {
             {summary ? summary.pageViews.toLocaleString("it-IT") : "—"}
           </p>
           <p className="mt-2 text-xs text-graphite">
-            {summary ? `${summary.productViews} schede prodotto · ${summary.addToCartCount} aggiunte al carrello` : "Sincronizzazione..."}
+            {summary
+              ? `${summary.productViews.toLocaleString("it-IT")} schede prodotto · ${summary.scrollEvents ?? 0} scroll profondi`
+              : "Sincronizzazione..."}
           </p>
+          <div className="absolute inset-x-0 bottom-0 h-1 bg-gradient-to-r from-[#012236] to-[#1b4965]" />
         </article>
 
-        <article className="rounded-sm border border-[#E5E0D5] bg-white p-5">
+        <article className="relative overflow-hidden rounded-sm border border-[#E5E0D5] bg-white p-5">
           <div className="flex items-start justify-between">
             <p className="text-[0.65rem] font-bold uppercase tracking-[0.16em] text-graphite-soft">
               Carrelli da Recuperare
@@ -321,15 +363,16 @@ export function AdminAnalyticsSection() {
           </p>
           <p className="mt-2 text-xs text-graphite">
             {summary
-              ? `Valore: ${formatPrice(summary.abandonedCartsValue)} (${summary.abandonedCartsItems} articoli)`
+              ? `Valore reale: ${formatPrice(summary.abandonedCartsValue)} (${summary.abandonedCartsItems} articoli)`
               : "Sincronizzazione..."}
           </p>
+          <div className="absolute inset-x-0 bottom-0 h-1 bg-gradient-to-r from-amber-500 to-amber-400" />
         </article>
 
-        <article className="rounded-sm border border-[#E5E0D5] bg-white p-5">
+        <article className="relative overflow-hidden rounded-sm border border-[#E5E0D5] bg-white p-5">
           <div className="flex items-start justify-between">
             <p className="text-[0.65rem] font-bold uppercase tracking-[0.16em] text-graphite-soft">
-              Conversioni &amp; Contatti
+              Fatturato &amp; Contatti
             </p>
             <span className="grid h-9 w-9 place-items-center rounded-sm bg-emerald-50 text-emerald-700">
               <TrendingUp className="h-4 w-4" />
@@ -343,32 +386,206 @@ export function AdminAnalyticsSection() {
               ? `${summary.onlinePurchases + summary.storeSalesCount} vendite · ${summary.whatsappClicks} WA · ${summary.appointmentsCount} appunt.`
               : "Sincronizzazione..."}
           </p>
+          <div className="absolute inset-x-0 bottom-0 h-1 bg-gradient-to-r from-emerald-500 to-emerald-400" />
         </article>
       </div>
 
-      {/* Funnel E-Commerce + Andamento Giornaliero */}
-      <div className="grid gap-6 xl:grid-cols-2">
+      {/* GRAFICO PRINCIPALE A LINEE RECHARTS (stile Creativia ClientMetrics) */}
+      <section className="rounded-sm border border-[#E5E0D5] bg-white p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFEAE0] pb-4">
+          <div>
+            <h3 className="font-serif text-xl font-bold text-ink">
+              Andamento Traffico &amp; Visite (Grafico a Linee)
+            </h3>
+            <p className="mt-0.5 text-xs text-graphite-soft">
+              Serie giornaliera continua: utenti unici, sessioni, visualizzazioni pagina e schede prodotto aperte.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => setShowSessions((v) => !v)}
+              className={cn(
+                "rounded-sm border px-2.5 py-1 font-semibold transition cursor-pointer",
+                showSessions
+                  ? "border-[#012236] bg-[#012236]/5 text-[#012236]"
+                  : "border-[#E5E0D5] text-graphite-soft opacity-60",
+              )}
+            >
+              Sessioni
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPageViews((v) => !v)}
+              className={cn(
+                "rounded-sm border px-2.5 py-1 font-semibold transition cursor-pointer",
+                showPageViews
+                  ? "border-emerald-600 bg-emerald-50 text-emerald-800"
+                  : "border-[#E5E0D5] text-graphite-soft opacity-60",
+              )}
+            >
+              Pagine Viste
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowProductViews((v) => !v)}
+              className={cn(
+                "rounded-sm border px-2.5 py-1 font-semibold transition cursor-pointer",
+                showProductViews
+                  ? "border-indigo-600 bg-indigo-50 text-indigo-800"
+                  : "border-[#E5E0D5] text-graphite-soft opacity-60",
+              )}
+            >
+              Schede Prodotto
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-5 h-[340px] w-full min-w-0">
+          {data && data.dailySeries.length > 0 ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart
+                data={data.dailySeries}
+                margin={{ top: 12, right: 20, left: 0, bottom: 8 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#EFEAE0" />
+                <XAxis
+                  dataKey="label"
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: "#4E423E", fontSize: 12, fontWeight: 600 }}
+                  dy={8}
+                />
+                <YAxis
+                  yAxisId="left"
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: "#4E423E", fontSize: 12 }}
+                  allowDecimals={false}
+                />
+                <YAxis
+                  yAxisId="right"
+                  orientation="right"
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: "#6B7280", fontSize: 12 }}
+                  allowDecimals={false}
+                />
+                <Tooltip
+                  content={({ active, payload, label }) => {
+                    if (!active || !payload || payload.length === 0) return null;
+                    const row = payload[0]?.payload;
+                    return (
+                      <div className="rounded-xl border border-[#E5E0D5] bg-white p-3.5 text-xs shadow-xl">
+                        <p className="border-b border-[#EFEAE0] pb-1.5 font-serif text-sm font-bold text-ink">
+                          Giorno {label} ({row?.date})
+                        </p>
+                        <div className="mt-2 space-y-1">
+                          <p className="flex items-center justify-between gap-6 text-[#9A7D43]">
+                            <span>Visitatori Unici:</span>
+                            <strong className="font-mono text-ink">{row?.visitors ?? 0}</strong>
+                          </p>
+                          <p className="flex items-center justify-between gap-6 text-[#012236]">
+                            <span>Sessioni Totali:</span>
+                            <strong className="font-mono text-ink">{row?.sessions ?? 0}</strong>
+                          </p>
+                          <p className="flex items-center justify-between gap-6 text-emerald-700">
+                            <span>Visualizzazioni Pagina:</span>
+                            <strong className="font-mono text-ink">{row?.pageViews ?? 0}</strong>
+                          </p>
+                          <p className="flex items-center justify-between gap-6 text-indigo-700">
+                            <span>Schede Prodotto Viste:</span>
+                            <strong className="font-mono text-ink">{row?.productViews ?? 0}</strong>
+                          </p>
+                          <p className="flex items-center justify-between gap-6 text-amber-700">
+                            <span>Aggiunte al Carrello:</span>
+                            <strong className="font-mono text-ink">{row?.addToCart ?? 0}</strong>
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  }}
+                />
+                <Legend wrapperStyle={{ paddingTop: "12px" }} />
+                <Line
+                  yAxisId="left"
+                  type="monotone"
+                  dataKey="visitors"
+                  name="Visitatori Unici"
+                  stroke="#C5A059"
+                  strokeWidth={3.5}
+                  dot={{ r: 4, fill: "#C5A059", strokeWidth: 2, stroke: "#FFFFFF" }}
+                  activeDot={{ r: 7 }}
+                />
+                {showSessions ? (
+                  <Line
+                    yAxisId="left"
+                    type="monotone"
+                    dataKey="sessions"
+                    name="Sessioni"
+                    stroke="#012236"
+                    strokeWidth={2.5}
+                    dot={{ r: 3.5, fill: "#012236" }}
+                    activeDot={{ r: 6 }}
+                  />
+                ) : null}
+                {showPageViews ? (
+                  <Line
+                    yAxisId="right"
+                    type="monotone"
+                    dataKey="pageViews"
+                    name="Pagine Viste"
+                    stroke="#059669"
+                    strokeWidth={2.5}
+                    dot={{ r: 3.5, fill: "#059669" }}
+                    activeDot={{ r: 6 }}
+                  />
+                ) : null}
+                {showProductViews ? (
+                  <Line
+                    yAxisId="right"
+                    type="monotone"
+                    dataKey="productViews"
+                    name="Schede Prodotto"
+                    stroke="#4F46E5"
+                    strokeWidth={2}
+                    strokeDasharray="4 3"
+                    dot={{ r: 3, fill: "#4F46E5" }}
+                    activeDot={{ r: 5 }}
+                  />
+                ) : null}
+              </LineChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="flex h-full items-center justify-center rounded-sm border border-dashed border-[#E5E0D5] bg-[#FAF9F6] text-xs text-graphite-soft">
+              Caricamento andamento visite...
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Funnel E-Commerce + Canali di Traffico + Dispositivi & GDPR */}
+      <div className="grid gap-6 xl:grid-cols-3">
         <section className="rounded-sm border border-[#E5E0D5] bg-white p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFEAE0] pb-3">
             <div>
               <h3 className="font-serif text-lg font-semibold text-ink">
                 Funnel E-Commerce
               </h3>
-              <p className="text-xs text-graphite-soft">
-                Percorso dal primo ingresso fino all&apos;acquisto completato
-              </p>
+              <p className="text-xs text-graphite-soft">Dalla visita all&apos;acquisto</p>
             </div>
             {summary ? (
               <span className="rounded-sm border border-amber-200 bg-amber-50 px-2.5 py-1 text-[0.68rem] font-semibold text-amber-800">
-                Abbandono carrello: {summary.cartAbandonmentRate}%
+                Abbandono: {summary.cartAbandonmentRate}%
               </span>
             ) : null}
           </div>
 
-          <div className="mt-4 space-y-3.5">
+          <div className="mt-4 space-y-3">
             {[
               {
-                label: "1. Visitatori Unici sul Sito",
+                label: "1. Visitatori Unici Sito",
                 count: funnel?.visitors ?? 0,
                 rate: "100%",
                 color: "bg-[#012236]",
@@ -376,41 +593,41 @@ export function AdminAnalyticsSection() {
               {
                 label: "2. Apertura Scheda Prodotto",
                 count: funnel?.productVisitors ?? 0,
-                rate: `${funnel?.pdpRate ?? 0}% dei visitatori`,
+                rate: `${funnel?.pdpRate ?? 0}%`,
                 color: "bg-[#1b4965]",
               },
               {
                 label: "3. Aggiunta al Carrello",
                 count: funnel?.cartVisitors ?? 0,
-                rate: `${funnel?.cartRate ?? 0}% da scheda prodotto`,
+                rate: `${funnel?.cartRate ?? 0}%`,
                 color: "bg-[#C5A059]",
               },
               {
                 label: "4. Avvio Checkout",
                 count: funnel?.checkoutVisitors ?? 0,
-                rate: `${funnel?.checkoutRate ?? 0}% dal carrello`,
+                rate: `${funnel?.checkoutRate ?? 0}%`,
                 color: "bg-[#9A7D43]",
               },
               {
-                label: "5. Ordini Online Completati",
+                label: "5. Ordini Completati",
                 count: funnel?.buyers ?? 0,
-                rate: `${summary?.conversionRate ?? 0}% conversione totale`,
+                rate: `${summary?.conversionRate ?? 0}%`,
                 color: "bg-emerald-600",
               },
             ].map((step) => {
               const widthPct =
-                step.count > 0 ? Math.max(4, Math.min(100, Math.round((step.count / funnelMax) * 100))) : 0;
+                step.count > 0 ? Math.max(5, Math.min(100, Math.round((step.count / funnelMax) * 100))) : 0;
               return (
-                <div key={step.label} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
+                <div key={step.label} className="space-y-1 text-xs">
+                  <div className="flex items-center justify-between">
                     <span className="font-semibold text-ink">{step.label}</span>
                     <span className="text-graphite">
                       <strong className="text-ink">{step.count}</strong> · {step.rate}
                     </span>
                   </div>
-                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#F3EFE6]">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#F3EFE6]">
                     <div
-                      className={cn("h-full rounded-full transition-all duration-300", step.color)}
+                      className={cn("h-full rounded-full", step.color)}
                       style={{ width: `${widthPct}%` }}
                     />
                   </div>
@@ -419,146 +636,69 @@ export function AdminAnalyticsSection() {
             })}
           </div>
 
-          <div className="mt-5 grid grid-cols-3 gap-2 border-t border-[#EFEAE0] pt-4 text-center text-xs">
-            <div className="rounded-sm bg-[#F8F7F4] p-2.5">
-              <p className="flex items-center justify-center gap-1 text-graphite-soft">
-                <MessageSquare className="h-3.5 w-3.5 text-[#128C7E]" />
-                WhatsApp
+          <div className="mt-4 grid grid-cols-3 gap-2 border-t border-[#EFEAE0] pt-3 text-center text-xs">
+            <div className="rounded-sm bg-[#F8F7F4] p-2">
+              <p className="flex items-center justify-center gap-1 text-[0.65rem] text-graphite-soft">
+                <MessageSquare className="h-3 w-3 text-[#128C7E]" /> WhatsApp
               </p>
-              <p className="mt-1 font-serif text-lg font-bold text-ink">
-                {summary?.whatsappClicks ?? 0}
-              </p>
+              <p className="mt-0.5 font-serif text-base font-bold text-ink">{summary?.whatsappClicks ?? 0}</p>
             </div>
-            <div className="rounded-sm bg-[#F8F7F4] p-2.5">
-              <p className="flex items-center justify-center gap-1 text-graphite-soft">
-                <Phone className="h-3.5 w-3.5 text-[#C5A059]" />
-                Chiamate
+            <div className="rounded-sm bg-[#F8F7F4] p-2">
+              <p className="flex items-center justify-center gap-1 text-[0.65rem] text-graphite-soft">
+                <Phone className="h-3 w-3 text-[#C5A059]" /> Chiamate
               </p>
-              <p className="mt-1 font-serif text-lg font-bold text-ink">
-                {summary?.phoneClicks ?? 0}
-              </p>
+              <p className="mt-0.5 font-serif text-base font-bold text-ink">{summary?.phoneClicks ?? 0}</p>
             </div>
-            <div className="rounded-sm bg-[#F8F7F4] p-2.5">
-              <p className="flex items-center justify-center gap-1 text-graphite-soft">
-                <ShoppingBag className="h-3.5 w-3.5 text-[#012236]" />
-                Appuntamenti
+            <div className="rounded-sm bg-[#F8F7F4] p-2">
+              <p className="flex items-center justify-center gap-1 text-[0.65rem] text-graphite-soft">
+                <ShoppingBag className="h-3 w-3 text-[#012236]" /> Appuntam.
               </p>
-              <p className="mt-1 font-serif text-lg font-bold text-ink">
-                {summary?.appointmentsCount ?? 0}
-              </p>
+              <p className="mt-0.5 font-serif text-base font-bold text-ink">{summary?.appointmentsCount ?? 0}</p>
             </div>
           </div>
         </section>
 
-        {/* Grafico giornaliero */}
         <section className="rounded-sm border border-[#E5E0D5] bg-white p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFEAE0] pb-3">
-            <div>
-              <h3 className="font-serif text-lg font-semibold text-ink">
-                Andamento Giornaliero Visite
-              </h3>
-              <p className="text-xs text-graphite-soft">
-                Visualizzazioni pagina e visitatori unici nel periodo selezionato
-              </p>
-            </div>
-            <span className="inline-flex items-center gap-1.5 text-[0.68rem] text-graphite">
-              <span className="h-2.5 w-2.5 rounded-xs bg-[#012236]" /> Pag. viste
-              <span className="ml-2 h-2.5 w-2.5 rounded-xs bg-[#C5A059]" /> Add-to-cart
-            </span>
+          <div className="border-b border-[#EFEAE0] pb-3">
+            <h3 className="flex items-center gap-2 font-serif text-lg font-semibold text-ink">
+              <Globe className="h-4 w-4 text-[#C5A059]" />
+              Canali di Provenienza
+            </h3>
+            <p className="text-xs text-graphite-soft">Sorgenti di traffico reale (sessioni e utenti)</p>
           </div>
-
-          {data && data.dailySeries.length > 0 ? (
-            <div className="mt-5">
-              <div className="flex h-44 items-end gap-1 border-b border-[#E5E0D5] pb-1">
-                {data.dailySeries.map((day) => {
-                  const hPct =
-                    day.pageViews > 0
-                      ? Math.max(6, Math.round((day.pageViews / maxDailyPv) * 100))
-                      : 2;
-                  const cartPct =
-                    day.addToCart > 0
-                      ? Math.max(4, Math.min(100, Math.round((day.addToCart / maxDailyPv) * 100)))
-                      : 0;
-                  return (
-                    <div
-                      key={day.date}
-                      title={`${day.label}: ${day.visitors} visitatori unici, ${day.pageViews} pag. viste, ${day.addToCart} carrelli`}
-                      className="group relative flex h-full flex-1 flex-col items-center justify-end gap-0.5"
-                    >
-                      {cartPct > 0 ? (
-                        <div
-                          className="w-full max-w-[14px] rounded-t-xs bg-[#C5A059]"
-                          style={{ height: `${cartPct}%` }}
-                        />
-                      ) : null}
-                      <div
-                        className={cn(
-                          "w-full max-w-[14px] rounded-t-xs transition-colors",
-                          day.pageViews > 0
-                            ? "bg-[#012236] group-hover:bg-[#1b4965]"
-                            : "bg-[#EFEAE0]",
-                        )}
-                        style={{ height: `${hPct}%` }}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="mt-2 flex justify-between text-[0.65rem] text-graphite-soft">
-                <span>{data.dailySeries[0]?.label}</span>
-                <span>
-                  {data.dailySeries[Math.floor(data.dailySeries.length / 2)]?.label}
-                </span>
-                <span>{data.dailySeries[data.dailySeries.length - 1]?.label}</span>
-              </div>
-            </div>
-          ) : (
-            <p className="py-16 text-center text-xs text-graphite-soft">
-              Il contatore visite si popola in tempo reale man mano che gli utenti navigano sullo store.
-            </p>
-          )}
-        </section>
-      </div>
-
-      {/* Canali + Dispositivi + Consenso GDPR / Integrazioni */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <section className="rounded-sm border border-[#E5E0D5] bg-white p-5">
-          <h3 className="flex items-center gap-2 font-serif text-base font-semibold text-ink">
-            <Globe className="h-4 w-4 text-[#C5A059]" />
-            Canali di Provenienza
-          </h3>
-          <div className="mt-4 space-y-2.5">
+          <div className="mt-4 space-y-3">
             {data && data.channels.length > 0 ? (
               data.channels.map((ch) => (
                 <div key={ch.key} className="space-y-1 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium text-ink">{ch.label}</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-ink">{ch.label}</span>
                     <span className="text-graphite">
-                      <strong>{ch.visitors}</strong> ({ch.percentage}%)
+                      <strong>{ch.events}</strong> sess · {ch.visitors} utenti ({ch.percentage}%)
                     </span>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#F3EFE6]">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#F3EFE6]">
                     <div
                       className="h-full rounded-full bg-[#C5A059]"
-                      style={{ width: `${Math.max(3, ch.percentage)}%` }}
+                      style={{ width: `${Math.max(4, ch.percentage)}%` }}
                     />
                   </div>
                 </div>
               ))
             ) : (
-              <p className="py-6 text-xs text-graphite-soft">
-                Nessun dato canale registrato nel periodo.
-              </p>
+              <p className="py-6 text-xs text-graphite-soft">Nessun dato canale nel periodo selezionato.</p>
             )}
           </div>
         </section>
 
         <section className="rounded-sm border border-[#E5E0D5] bg-white p-5">
-          <h3 className="flex items-center gap-2 font-serif text-base font-semibold text-ink">
-            <Smartphone className="h-4 w-4 text-[#C5A059]" />
-            Dispositivi Utilizzati
-          </h3>
-          <div className="mt-4 space-y-3">
+          <div className="border-b border-[#EFEAE0] pb-3">
+            <h3 className="flex items-center gap-2 font-serif text-lg font-semibold text-ink">
+              <ShieldCheck className="h-4 w-4 text-[#C5A059]" />
+              Dispositivi &amp; Tracking
+            </h3>
+            <p className="text-xs text-graphite-soft">Ripartizione dispositivi e stato tag/consensi GDPR</p>
+          </div>
+          <div className="mt-4 space-y-2.5">
             {(data?.devices || []).map((d) => {
               const Icon =
                 d.key === "mobile"
@@ -569,52 +709,44 @@ export function AdminAnalyticsSection() {
               return (
                 <div
                   key={d.key}
-                  className="flex items-center justify-between rounded-sm border border-[#EFEAE0] bg-[#FAF9F6] px-3 py-2.5 text-xs"
+                  className="flex items-center justify-between rounded-sm border border-[#EFEAE0] bg-[#FAF9F6] px-3 py-2 text-xs"
                 >
                   <span className="flex items-center gap-2 font-medium text-ink">
                     <Icon className="h-4 w-4 text-[#C5A059]" />
                     {d.label}
                   </span>
                   <span className="text-graphite">
-                    <strong className="text-ink">{d.visitors}</strong> ({d.percentage}%)
+                    <strong className="text-ink">{d.visitors}</strong> utenti ({d.percentage}%)
                   </span>
                 </div>
               );
             })}
-          </div>
-        </section>
 
-        <section className="rounded-sm border border-[#E5E0D5] bg-white p-5">
-          <h3 className="flex items-center gap-2 font-serif text-base font-semibold text-ink">
-            <ShieldCheck className="h-4 w-4 text-[#C5A059]" />
-            Tracking &amp; Consenso GDPR
-          </h3>
-          <div className="mt-4 space-y-2.5 text-xs">
-            <div className="flex items-center justify-between rounded-sm bg-[#F8F7F4] px-3 py-2">
-              <span className="text-graphite">Consensi cookie registrati</span>
-              <strong className="text-ink">{summary?.totalConsents ?? 0}</strong>
-            </div>
-            <div className="flex items-center justify-between rounded-sm bg-[#F8F7F4] px-3 py-2">
-              <span className="text-graphite">Accettazione Analytics</span>
-              <strong className="text-ink">{summary?.analyticsConsentRate ?? 0}%</strong>
-            </div>
-            <div className="flex items-center justify-between rounded-sm bg-[#F8F7F4] px-3 py-2">
-              <span className="text-graphite">Accettazione Marketing</span>
-              <strong className="text-ink">{summary?.marketingConsentRate ?? 0}%</strong>
+            <div className="mt-3 space-y-1.5 border-t border-[#EFEAE0] pt-3 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-graphite">Consensi GDPR nel periodo</span>
+                <strong className="text-ink">{summary?.totalConsents ?? 0}</strong>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-graphite">Accettazione Analytics / Marketing</span>
+                <strong className="text-ink">
+                  {summary?.analyticsConsentRate ?? 0}% / {summary?.marketingConsentRate ?? 0}%
+                </strong>
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-1.5 pt-2">
-              <span className="inline-flex items-center gap-1 rounded-sm border border-emerald-200 bg-emerald-50 px-2 py-1 text-[0.65rem] font-semibold text-emerald-800">
-                <CheckCircle2 className="h-3 w-3" /> Telemetry Interna Attiva
+              <span className="inline-flex items-center gap-1 rounded-sm border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[0.65rem] font-semibold text-emerald-800">
+                <CheckCircle2 className="h-3 w-3" /> Telemetria Live
               </span>
-              {data?.trackingStatus.gtmConfigured ? (
-                <span className="inline-flex items-center gap-1 rounded-sm border border-emerald-200 bg-emerald-50 px-2 py-1 text-[0.65rem] font-semibold text-emerald-800">
-                  <CheckCircle2 className="h-3 w-3" /> GTM Attivo
+              {data?.trackingStatus.ga4Synced || data?.trackingStatus.ga4Configured ? (
+                <span className="inline-flex items-center gap-1 rounded-sm border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[0.65rem] font-semibold text-emerald-800">
+                  <CheckCircle2 className="h-3 w-3" /> GA4 Connesso
                 </span>
               ) : null}
-              {data?.trackingStatus.ga4Configured ? (
-                <span className="inline-flex items-center gap-1 rounded-sm border border-emerald-200 bg-emerald-50 px-2 py-1 text-[0.65rem] font-semibold text-emerald-800">
-                  <CheckCircle2 className="h-3 w-3" /> GA4 Attivo
+              {data?.trackingStatus.gtmConfigured ? (
+                <span className="inline-flex items-center gap-1 rounded-sm border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[0.65rem] font-semibold text-emerald-800">
+                  <CheckCircle2 className="h-3 w-3" /> GTM Attivo
                 </span>
               ) : null}
             </div>
@@ -622,94 +754,210 @@ export function AdminAnalyticsSection() {
         </section>
       </div>
 
-      {/* Top Prodotti, Top Brand, Pagine più viste */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <section className="rounded-sm border border-[#E5E0D5] bg-white p-5">
-          <h3 className="flex items-center gap-2 font-serif text-base font-semibold text-ink">
-            <BarChart3 className="h-4 w-4 text-[#C5A059]" />
-            Prodotti più Visti / Nel Carrello
-          </h3>
-          <div className="mt-3 divide-y divide-[#EFEAE0]">
-            {data && data.topProducts.length > 0 ? (
-              data.topProducts.map((p) => (
-                <div key={p.sku} className="flex items-center justify-between gap-2 py-2 text-xs">
-                  <div className="min-w-0">
-                    <p className="truncate font-semibold text-ink">{p.name}</p>
-                    <p className="truncate text-[0.68rem] text-graphite-soft">
-                      {p.brand} · {p.sku}
-                    </p>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <p className="font-semibold text-ink">{p.views} visite</p>
-                    <p className="text-[0.68rem] text-[#9A7D43]">{p.addToCart} carrelli</p>
-                  </div>
-                </div>
-              ))
-            ) : (
-              <p className="py-6 text-xs text-graphite-soft">
-                In attesa di nuove aperture schede prodotto sullo store.
-              </p>
-            )}
+      {/* TABELLA ANALITICA INTERATTIVA MULTI-VISTA (stile Creativia ClientsTableView) */}
+      <section className="overflow-hidden rounded-sm border border-[#E5E0D5] bg-white">
+        <div className="flex flex-col gap-3 border-b border-[#E5E0D5] bg-[#FAF9F6] px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { id: "pages", label: `Pagine più Visitate (${data?.topPages.length ?? 0})` },
+                { id: "products", label: `Prodotti più Visti (${data?.topProducts.length ?? 0})` },
+                { id: "brands", label: `Maison / Brand (${data?.topBrands.length ?? 0})` },
+                { id: "daily", label: `Dettaglio Giornaliero (${data?.dailySeries.length ?? 0})` },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setDetailTab(t.id);
+                  setTableSearch("");
+                }}
+                className={cn(
+                  "rounded-sm border px-3 py-1.5 text-xs font-semibold transition cursor-pointer",
+                  detailTab === t.id
+                    ? "border-[#012236] bg-[#012236] text-[#C5A059]"
+                    : "border-[#E5E0D5] bg-white text-graphite hover:border-[#C5A059]",
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
-        </section>
 
-        <section className="rounded-sm border border-[#E5E0D5] bg-white p-5">
-          <h3 className="font-serif text-base font-semibold text-ink">
-            Maison / Brand più Richiesti
-          </h3>
-          <div className="mt-3 divide-y divide-[#EFEAE0]">
-            {data && data.topBrands.length > 0 ? (
-              data.topBrands.map((b) => (
-                <div key={b.brand} className="flex items-center justify-between gap-2 py-2 text-xs">
-                  <span className="font-semibold text-ink">{b.brand}</span>
-                  <span className="text-graphite">
-                    <strong>{b.views}</strong> viste ·{" "}
-                    <span className="text-[#9A7D43]">{b.addToCart} carrelli</span>
-                  </span>
-                </div>
-              ))
-            ) : (
-              <p className="py-6 text-xs text-graphite-soft">
-                In attesa di nuove navigazioni per brand.
-              </p>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
+            {detailTab !== "daily" ? (
+              <div className="relative flex-1 sm:flex-initial">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-graphite-soft" />
+                <input
+                  type="search"
+                  value={tableSearch}
+                  onChange={(e) => setTableSearch(e.target.value)}
+                  placeholder="Filtra tabella..."
+                  className="h-8 w-full rounded-sm border border-[#E5E0D5] bg-white pl-8 pr-3 text-xs text-ink placeholder:text-graphite-soft focus:border-[#C5A059] focus:outline-none sm:w-52"
+                />
+              </div>
+            ) : null}
+            <button
+              type="button"
+              onClick={toggleSort}
+              className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-[#E5E0D5] bg-white px-3 text-xs font-semibold text-ink hover:border-[#C5A059] cursor-pointer"
+            >
+              {sortDir === "desc" ? (
+                <ArrowDown className="h-3.5 w-3.5 text-[#C5A059]" />
+              ) : (
+                <ArrowUp className="h-3.5 w-3.5 text-[#C5A059]" />
+              )}
+              {sortDir === "desc" ? "Decrescente" : "Crescente"}
+            </button>
           </div>
-        </section>
+        </div>
 
-        <section className="rounded-sm border border-[#E5E0D5] bg-white p-5">
-          <h3 className="font-serif text-base font-semibold text-ink">
-            Pagine più Visitate
-          </h3>
-          <div className="mt-3 divide-y divide-[#EFEAE0]">
-            {data && data.topPages.length > 0 ? (
-              data.topPages.map((pg) => (
-                <div key={pg.path} className="flex items-center justify-between gap-2 py-2 text-xs">
-                  <span className="truncate font-mono text-[0.72rem] text-ink" title={pg.path}>
-                    {pg.path}
-                  </span>
-                  <span className="shrink-0 text-graphite">
-                    <strong className="text-ink">{pg.views}</strong> ({pg.uniqueVisitors} unici)
-                  </span>
-                </div>
-              ))
-            ) : (
-              <p className="py-6 text-xs text-graphite-soft">
-                In attesa delle prossime visite sulle pagine pubbliche.
-              </p>
-            )}
-          </div>
-        </section>
-      </div>
+        <div className="overflow-x-auto">
+          {detailTab === "pages" ? (
+            <table className="w-full table-fixed text-left text-xs">
+              <thead className="bg-[#F8F7F4] text-[0.62rem] uppercase tracking-[0.14em] text-graphite-soft">
+                <tr>
+                  <th className="w-[52%] px-5 py-3 font-semibold">Percorso Pagina</th>
+                  <th className="w-[24%] px-4 py-3 font-semibold">Incidenza</th>
+                  <th className="w-[12%] px-4 py-3 text-right font-semibold">Utenti Unici</th>
+                  <th className="w-[12%] px-5 py-3 text-right font-semibold">
+                    <span className="inline-flex items-center gap-1">
+                      Visite <ArrowUpDown className="h-3 w-3" />
+                    </span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFEAE0]">
+                {filteredPages.map((pg) => {
+                  const pct = Math.max(4, Math.round((pg.views / maxPageViews) * 100));
+                  return (
+                    <tr key={pg.path} className="hover:bg-[#FAF9F6]">
+                      <td className="truncate px-5 py-3 font-mono text-[0.75rem] font-medium text-ink" title={pg.path}>
+                        {pg.path}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-[#F3EFE6]">
+                          <div className="h-full rounded-full bg-[#C5A059]" style={{ width: `${pct}%` }} />
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-graphite">{pg.uniqueVisitors}</td>
+                      <td className="px-5 py-3 text-right font-mono font-bold text-ink">{pg.views}</td>
+                    </tr>
+                  );
+                })}
+                {filteredPages.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-5 py-8 text-center text-graphite-soft">
+                      Nessuna pagina trovata per questo filtro.
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          ) : null}
+
+          {detailTab === "products" ? (
+            <table className="w-full table-fixed text-left text-xs">
+              <thead className="bg-[#F8F7F4] text-[0.62rem] uppercase tracking-[0.14em] text-graphite-soft">
+                <tr>
+                  <th className="w-[50%] px-5 py-3 font-semibold">Prodotto</th>
+                  <th className="w-[20%] px-4 py-3 font-semibold">Brand / Origine</th>
+                  <th className="w-[15%] px-4 py-3 text-right font-semibold">Visite Scheda</th>
+                  <th className="w-[15%] px-5 py-3 text-right font-semibold">Aggiunte Carrello</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFEAE0]">
+                {filteredProducts.map((p) => (
+                  <tr key={p.sku} className="hover:bg-[#FAF9F6]">
+                    <td className="px-5 py-3">
+                      <p className="truncate font-semibold text-ink" title={p.name}>{p.name}</p>
+                      <p className="truncate font-mono text-[0.68rem] text-graphite-soft">Cod. {p.sku}</p>
+                    </td>
+                    <td className="truncate px-4 py-3 text-graphite">{p.brand}</td>
+                    <td className="px-4 py-3 text-right font-mono font-bold text-ink">{p.views}</td>
+                    <td className="px-5 py-3 text-right font-mono font-semibold text-[#9A7D43]">{p.addToCart}</td>
+                  </tr>
+                ))}
+                {filteredProducts.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-5 py-8 text-center text-graphite-soft">
+                      Nessun prodotto trovato per questo filtro.
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          ) : null}
+
+          {detailTab === "brands" ? (
+            <table className="w-full table-fixed text-left text-xs">
+              <thead className="bg-[#F8F7F4] text-[0.62rem] uppercase tracking-[0.14em] text-graphite-soft">
+                <tr>
+                  <th className="w-[60%] px-5 py-3 font-semibold">Maison / Brand</th>
+                  <th className="w-[20%] px-4 py-3 text-right font-semibold">Visite</th>
+                  <th className="w-[20%] px-5 py-3 text-right font-semibold">Carrelli</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFEAE0]">
+                {filteredBrands.map((b) => (
+                  <tr key={b.brand} className="hover:bg-[#FAF9F6]">
+                    <td className="px-5 py-3 font-semibold text-ink">{b.brand}</td>
+                    <td className="px-4 py-3 text-right font-mono font-bold text-ink">{b.views}</td>
+                    <td className="px-5 py-3 text-right font-mono font-semibold text-[#9A7D43]">{b.addToCart}</td>
+                  </tr>
+                ))}
+                {filteredBrands.length === 0 ? (
+                  <tr>
+                    <td colSpan={3} className="px-5 py-8 text-center text-graphite-soft">
+                      Nessuna Maison trovata per questo filtro.
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          ) : null}
+
+          {detailTab === "daily" ? (
+            <table className="w-full table-fixed text-left text-xs">
+              <thead className="bg-[#F8F7F4] text-[0.62rem] uppercase tracking-[0.14em] text-graphite-soft">
+                <tr>
+                  <th className="w-[20%] px-5 py-3 font-semibold">Data</th>
+                  <th className="w-[16%] px-4 py-3 text-right font-semibold">Visitatori Unici</th>
+                  <th className="w-[16%] px-4 py-3 text-right font-semibold">Sessioni</th>
+                  <th className="w-[16%] px-4 py-3 text-right font-semibold">Pagine Viste</th>
+                  <th className="w-[16%] px-4 py-3 text-right font-semibold">Schede Prodotto</th>
+                  <th className="w-[16%] px-5 py-3 text-right font-semibold">Add-to-Cart</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFEAE0]">
+                {filteredDaily.map((day) => (
+                  <tr key={day.date} className="hover:bg-[#FAF9F6]">
+                    <td className="px-5 py-3 font-semibold text-ink">
+                      {day.label} <span className="font-mono text-[0.68rem] text-graphite-soft">({day.date})</span>
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono font-bold text-[#9A7D43]">{day.visitors}</td>
+                    <td className="px-4 py-3 text-right font-mono font-semibold text-ink">{day.sessions}</td>
+                    <td className="px-4 py-3 text-right font-mono font-bold text-emerald-700">{day.pageViews}</td>
+                    <td className="px-4 py-3 text-right font-mono text-indigo-700">{day.productViews}</td>
+                    <td className="px-5 py-3 text-right font-mono text-amber-700">{day.addToCart}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+        </div>
+      </section>
 
       {/* Tabella Reale Carrelli Abbandonati / Da Recuperare */}
-      <section className="rounded-sm border border-[#E5E0D5] bg-white">
+      <section className="overflow-hidden rounded-sm border border-[#E5E0D5] bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E0D5] px-5 py-4">
           <div>
             <h3 className="font-serif text-lg font-semibold text-ink">
               Carrelli Reali da Recuperare
             </h3>
             <p className="text-xs text-graphite-soft">
-              Solo sessioni effettive registrate sullo store (esclusi ordini conclusi e vecchi dati di test).
+              Sessioni reali di clienti sullo store con articoli aggiunti al carrello (rimossi tutti i test).
             </p>
           </div>
           <span className="rounded-sm bg-[#F8F7F4] px-3 py-1 text-xs font-semibold text-ink">

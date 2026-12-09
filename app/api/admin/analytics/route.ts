@@ -9,9 +9,9 @@ type RangeKey = "launch" | "today" | "7d" | "30d" | "90d" | "all";
 const CHANNEL_LABELS: Readonly<Record<string, string>> = {
   google_organic: "Google Organico",
   google_paid: "Google Ads",
-  instagram_organic: "Instagram Organico",
+  instagram_organic: "Instagram (Organico / Social)",
   instagram_paid: "Instagram Ads",
-  facebook_organic: "Facebook Organico",
+  facebook_organic: "Facebook (Organico / Social)",
   facebook_paid: "Facebook Ads",
   direct: "Accesso Diretto",
   referral: "Link Esterni / Referral",
@@ -24,11 +24,6 @@ const LAUNCH_DATE_ISO = "2026-12-07T00:00:00.000Z";
 function resolveStartDate(range: string | null): { key: RangeKey; startIso: string | null; days: number } {
   const now = new Date();
   switch (range) {
-    case "launch": {
-      const launchDate = new Date(LAUNCH_DATE_ISO);
-      const diffDays = Math.max(3, Math.ceil((now.getTime() - launchDate.getTime()) / (24 * 60 * 60 * 1000)));
-      return { key: "launch", startIso: LAUNCH_DATE_ISO, days: diffDays };
-    }
     case "today": {
       const start = new Date(now);
       start.setUTCHours(0, 0, 0, 0);
@@ -46,17 +41,59 @@ function resolveStartDate(range: string | null): { key: RangeKey; startIso: stri
     }
     case "all":
       return { key: "all", startIso: null, days: 30 };
-    case "30d":
-    default: {
+    case "30d": {
       const start = new Date(now.getTime() - 29 * 24 * 60 * 60 * 1000);
       start.setUTCHours(0, 0, 0, 0);
       return { key: "30d", startIso: start.toISOString(), days: 30 };
+    }
+    case "launch":
+    default: {
+      const launchDate = new Date(LAUNCH_DATE_ISO);
+      const diffDays = Math.max(3, Math.ceil((now.getTime() - launchDate.getTime()) / (24 * 60 * 60 * 1000)));
+      return { key: "launch", startIso: LAUNCH_DATE_ISO, days: diffDays };
     }
   }
 }
 
 function toDayKey(iso: string): string {
   return String(iso || "").slice(0, 10);
+}
+
+function normalizeGa4SourceChannel(sourceMedium: string): { key: string; label: string } {
+  const sm = sourceMedium.toLowerCase();
+  if (sm.includes("(direct)")) return { key: "direct", label: CHANNEL_LABELS.direct };
+  if (sm.includes("instagram")) {
+    return sm.includes("cpc") || sm.includes("paid")
+      ? { key: "instagram_paid", label: CHANNEL_LABELS.instagram_paid }
+      : { key: "instagram_organic", label: CHANNEL_LABELS.instagram_organic };
+  }
+  if (sm.includes("facebook") || sm.includes("fb.com")) {
+    return sm.includes("cpc") || sm.includes("paid")
+      ? { key: "facebook_paid", label: CHANNEL_LABELS.facebook_paid }
+      : { key: "facebook_organic", label: CHANNEL_LABELS.facebook_organic };
+  }
+  if (sm.includes("google") && sm.includes("organic")) {
+    return { key: "google_organic", label: CHANNEL_LABELS.google_organic };
+  }
+  if (sm.includes("google") && (sm.includes("cpc") || sm.includes("paid"))) {
+    return { key: "google_paid", label: CHANNEL_LABELS.google_paid };
+  }
+  if (sm.includes("not set")) {
+    return { key: "other", label: "Origine Non Rilevata (Privacy)" };
+  }
+  if (sm.includes("referral")) {
+    return { key: "referral", label: CHANNEL_LABELS.referral };
+  }
+  return { key: "other", label: CHANNEL_LABELS.other };
+}
+
+function humanizeProductSlug(slugPath: string): string {
+  const slug = slugPath.replace(/^\/prodotto\//, "").replace(/-[a-z0-9]{1,8}$/i, (m) => m.toUpperCase());
+  return slug
+    .split("-")
+    .map((w) => (w ? w.charAt(0).toUpperCase() + w.slice(1) : ""))
+    .join(" ")
+    .slice(0, 90);
 }
 
 export async function GET(req: Request) {
@@ -71,9 +108,10 @@ export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const { key: rangeKey, startIso, days } = resolveStartDate(searchParams.get("range"));
+    const startDateOnly = startIso ? startIso.slice(0, 10) : null;
     const sb = getServiceSupabase();
 
-    // Pagina gli eventi analytics nel periodo fino a 10.000 righe
+    // Pagina gli eventi analytics first-party nel periodo fino a 10.000 righe
     const eventsPromise = (async () => {
       const all: any[] = [];
       const PAGE = 1000;
@@ -97,6 +135,12 @@ export async function GET(req: Request) {
       }
       return all;
     })();
+
+    let ga4Query = sb
+      .from("oroeco_ga4_snapshots")
+      .select("*")
+      .order("snapshot_date", { ascending: true });
+    if (startDateOnly) ga4Query = ga4Query.gte("snapshot_date", startDateOnly);
 
     const cartsPromise = sb
       .from("oroeco_abandoned_carts")
@@ -127,86 +171,116 @@ export async function GET(req: Request) {
       .eq("action", "APPOINTMENT_BOOKED");
     if (startIso) appointmentsQuery = appointmentsQuery.gte("created_at", startIso);
 
-    const [events, cartsRes, salesRes, consentsRes, appointmentsRes] = await Promise.all([
+    const [events, ga4Res, cartsRes, salesRes, consentsRes, appointmentsRes] = await Promise.all([
       eventsPromise,
+      ga4Query,
       cartsPromise,
       salesQuery,
       consentsQuery,
       appointmentsQuery,
     ]);
 
-    const visitorsSet = new Set<string>();
-    const sessionsSet = new Set<string>();
+    const ga4Rows = ga4Res.data || [];
+    const ga4ByDate = new Map<string, any>();
+    let latestGa4SyncedAt: string | null = null;
+    let latestGa4Breakdown: any = null;
+
+    for (const row of ga4Rows) {
+      const dk = String(row.snapshot_date || "").slice(0, 10);
+      if (dk) ga4ByDate.set(dk, row);
+      if (row.synced_at && (!latestGa4SyncedAt || String(row.synced_at) > latestGa4SyncedAt)) {
+        latestGa4SyncedAt = String(row.synced_at);
+      }
+      if (row.breakdown && typeof row.breakdown === "object" && Object.keys(row.breakdown).length > 0) {
+        latestGa4Breakdown = row.breakdown;
+      }
+    }
+
+    // Eventi live raccolti DOPO l'ultima sincronizzazione GA4 per evitare doppi conteggi
+    const postSyncEvents = latestGa4SyncedAt
+      ? events.filter((ev) => String(ev.created_at || "") > latestGa4SyncedAt!)
+      : events;
+
+    const liveVisitors = new Set<string>();
+    const liveSessions = new Set<string>();
     const pdpVisitors = new Set<string>();
     const cartVisitors = new Set<string>();
     const checkoutVisitors = new Set<string>();
     const buyerVisitors = new Set<string>();
 
-    let pageViews = 0;
-    let productViews = 0;
-    let addToCartCount = 0;
-    let checkoutCount = 0;
+    let livePageViews = 0;
+    let liveProductViews = 0;
+    let liveAddToCart = 0;
+    let liveCheckoutCount = 0;
     let whatsappClicks = 0;
     let phoneClicks = 0;
     let leadEventsCount = 0;
 
-    const channelMap = new Map<string, { visitors: Set<string>; events: number }>();
-    const deviceVisitors = {
-      mobile: new Set<string>(),
-      desktop: new Set<string>(),
-      tablet: new Set<string>(),
+    const dailyLiveMap = new Map<
+      string,
+      { visitors: Set<string>; sessions: Set<string>; pageViews: number; productViews: number; addToCart: number }
+    >();
+    const postChannelMap = new Map<string, { visitors: Set<string>; sessions: Set<string>; events: number }>();
+    const postDeviceMap = {
+      mobile: { visitors: new Set<string>(), views: 0 },
+      desktop: { visitors: new Set<string>(), views: 0 },
+      tablet: { visitors: new Set<string>(), views: 0 },
     };
-    const pageStats = new Map<string, { views: number; visitors: Set<string> }>();
+    const postPageStats = new Map<string, { views: number; visitors: Set<string> }>();
     const productStats = new Map<string, { sku: string; name: string; brand: string; views: number; addToCart: number }>();
     const brandStats = new Map<string, { brand: string; views: number; addToCart: number }>();
-    const dailyMap = new Map<
-      string,
-      { visitors: Set<string>; pageViews: number; productViews: number; addToCart: number }
-    >();
 
-    for (const ev of events) {
+    for (const ev of postSyncEvents) {
       const visitorId = String(ev.visitor_id || "");
       const sessionId = String(ev.session_id || ev.visitor_id || "");
       const eventName = String(ev.event_name || "");
       const dayKey = toDayKey(ev.created_at);
 
-      if (visitorId) visitorsSet.add(visitorId);
-      if (sessionId) sessionsSet.add(sessionId);
+      if (visitorId) liveVisitors.add(visitorId);
+      if (sessionId) liveSessions.add(sessionId);
 
       const channel = String(ev.traffic_channel || "direct");
-      if (!channelMap.has(channel)) {
-        channelMap.set(channel, { visitors: new Set(), events: 0 });
+      if (!postChannelMap.has(channel)) {
+        postChannelMap.set(channel, { visitors: new Set(), sessions: new Set(), events: 0 });
       }
-      const chEntry = channelMap.get(channel)!;
-      if (visitorId) chEntry.visitors.add(visitorId);
-      chEntry.events += 1;
+      const ch = postChannelMap.get(channel)!;
+      if (visitorId) ch.visitors.add(visitorId);
+      if (sessionId) ch.sessions.add(sessionId);
+      ch.events += 1;
 
       const dev: "mobile" | "tablet" | "desktop" =
         ev.device_type === "mobile" || ev.device_type === "tablet" ? ev.device_type : "desktop";
-      if (visitorId) deviceVisitors[dev].add(visitorId);
+      if (visitorId) postDeviceMap[dev].visitors.add(visitorId);
 
       if (dayKey) {
-        if (!dailyMap.has(dayKey)) {
-          dailyMap.set(dayKey, { visitors: new Set(), pageViews: 0, productViews: 0, addToCart: 0 });
+        if (!dailyLiveMap.has(dayKey)) {
+          dailyLiveMap.set(dayKey, {
+            visitors: new Set(),
+            sessions: new Set(),
+            pageViews: 0,
+            productViews: 0,
+            addToCart: 0,
+          });
         }
-        if (visitorId) dailyMap.get(dayKey)!.visitors.add(visitorId);
+        const dl = dailyLiveMap.get(dayKey)!;
+        if (visitorId) dl.visitors.add(visitorId);
+        if (sessionId) dl.sessions.add(sessionId);
       }
 
       if (eventName === "page_view") {
-        pageViews += 1;
-        if (dayKey && dailyMap.has(dayKey)) dailyMap.get(dayKey)!.pageViews += 1;
+        livePageViews += 1;
+        postDeviceMap[dev].views += 1;
+        if (dayKey && dailyLiveMap.has(dayKey)) dailyLiveMap.get(dayKey)!.pageViews += 1;
 
         const path = String(ev.page_path || "/");
-        if (!pageStats.has(path)) {
-          pageStats.set(path, { views: 0, visitors: new Set() });
-        }
-        const ps = pageStats.get(path)!;
+        if (!postPageStats.has(path)) postPageStats.set(path, { views: 0, visitors: new Set() });
+        const ps = postPageStats.get(path)!;
         ps.views += 1;
         if (visitorId) ps.visitors.add(visitorId);
       } else if (eventName === "view_item") {
-        productViews += 1;
+        liveProductViews += 1;
         if (visitorId) pdpVisitors.add(visitorId);
-        if (dayKey && dailyMap.has(dayKey)) dailyMap.get(dayKey)!.productViews += 1;
+        if (dayKey && dailyLiveMap.has(dayKey)) dailyLiveMap.get(dayKey)!.productViews += 1;
 
         const sku = String(ev.product_sku || ev.product_name || "N/D");
         if (!productStats.has(sku)) {
@@ -226,9 +300,9 @@ export async function GET(req: Request) {
           brandStats.get(brand)!.views += 1;
         }
       } else if (eventName === "add_to_cart") {
-        addToCartCount += 1;
+        liveAddToCart += 1;
         if (visitorId) cartVisitors.add(visitorId);
-        if (dayKey && dailyMap.has(dayKey)) dailyMap.get(dayKey)!.addToCart += 1;
+        if (dayKey && dailyLiveMap.has(dayKey)) dailyLiveMap.get(dayKey)!.addToCart += 1;
 
         const sku = String(ev.product_sku || ev.product_name || "N/D");
         if (!productStats.has(sku)) {
@@ -248,7 +322,7 @@ export async function GET(req: Request) {
           brandStats.get(brand)!.addToCart += 1;
         }
       } else if (eventName === "begin_checkout") {
-        checkoutCount += 1;
+        liveCheckoutCount += 1;
         if (visitorId) checkoutVisitors.add(visitorId);
       } else if (eventName === "purchase") {
         if (visitorId) buyerVisitors.add(visitorId);
@@ -261,7 +335,243 @@ export async function GET(req: Request) {
       }
     }
 
-    // Vendite reali nel periodo (db)
+    // Consensi GDPR
+    const consents = consentsRes.data || [];
+    const totalConsents = consents.length;
+    const consentVisitorsSet = new Set<string>();
+    const consentDayMap = new Map<string, { visitors: Set<string>; analyticsAccepted: number }>();
+
+    for (const c of consents) {
+      const vid = String(c.visitor_id || "");
+      const dayKey = toDayKey(c.created_at);
+      if (vid) consentVisitorsSet.add(vid);
+      if (dayKey) {
+        if (!consentDayMap.has(dayKey)) {
+          consentDayMap.set(dayKey, { visitors: new Set(), analyticsAccepted: 0 });
+        }
+        const entry = consentDayMap.get(dayKey)!;
+        if (vid) entry.visitors.add(vid);
+        if (c.categories?.analytics) entry.analyticsAccepted += 1;
+      }
+    }
+
+    const consentsByDay = Array.from(consentDayMap.entries())
+      .map(([date, val]) => {
+        const [, mm, dd] = date.split("-");
+        return {
+          date,
+          label: `${dd}/${mm}`,
+          uniqueVisitors: val.visitors.size,
+          analyticsAccepted: val.analyticsAccepted,
+        };
+      })
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    const analyticsAccepted = consents.filter((c) => Boolean(c.categories?.analytics)).length;
+    const marketingAccepted = consents.filter((c) => Boolean(c.categories?.marketing)).length;
+
+    // Serie giornaliera continua (GA4 storico + live events post-sync nello stesso giorno e giorni futuri)
+    const seriesDays = Math.min(90, Math.max(1, days));
+    const dailySeries: Array<{
+      date: string;
+      label: string;
+      visitors: number;
+      sessions: number;
+      pageViews: number;
+      productViews: number;
+      addToCart: number;
+    }> = [];
+    const now = new Date();
+    for (let i = seriesDays - 1; i >= 0; i -= 1) {
+      const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
+      const isoDay = d.toISOString().slice(0, 10);
+      const ga4 = ga4ByDate.get(isoDay);
+      const liveDay = dailyLiveMap.get(isoDay);
+      const consentDay = consentDayMap.get(isoDay);
+
+      const visitors = Math.max(
+        (ga4?.active_users || 0) + (liveDay ? liveDay.visitors.size : 0),
+        consentDay ? consentDay.visitors.size : 0,
+      );
+      const sessionsCount = (ga4?.sessions || 0) + (liveDay ? liveDay.sessions.size : 0);
+      const pageViewsCount = (ga4?.screen_page_views || 0) + (liveDay ? liveDay.pageViews : 0);
+      const productViewsCount = (ga4?.view_item_count || 0) + (liveDay ? liveDay.productViews : 0);
+      const addToCartCountDay = (ga4?.add_to_cart_count || 0) + (liveDay ? liveDay.addToCart : 0);
+
+      dailySeries.push({
+        date: isoDay,
+        label: `${d.getUTCDate().toString().padStart(2, "0")}/${(d.getUTCMonth() + 1)
+          .toString()
+          .padStart(2, "0")}`,
+        visitors,
+        sessions: sessionsCount,
+        pageViews: pageViewsCount,
+        productViews: productViewsCount,
+        addToCart: addToCartCountDay,
+      });
+    }
+
+    // Totali aggregati GA4 + live post-sync
+    const ga4FirstVisitsSum = ga4Rows.reduce((s, r) => s + Number(r.first_visit_count || 0), 0);
+    const ga4UsersDailySum = ga4Rows.reduce((s, r) => s + Number(r.active_users || 0), 0);
+    const ga4SessionsSum = ga4Rows.reduce((s, r) => s + Number(r.sessions || 0), 0);
+    const ga4PageViewsSum = ga4Rows.reduce((s, r) => s + Number(r.screen_page_views || 0), 0);
+    const ga4ViewItemSum = ga4Rows.reduce((s, r) => s + Number(r.view_item_count || 0), 0);
+    const ga4AddToCartSum = ga4Rows.reduce((s, r) => s + Number(r.add_to_cart_count || 0), 0);
+    const ga4CheckoutSum = ga4Rows.reduce((s, r) => s + Number(r.begin_checkout_count || 0), 0);
+    const ga4ScrollSum = ga4Rows.reduce((s, r) => s + Number(r.scroll_count || 0), 0);
+    const ga4FormStartSum = ga4Rows.reduce((s, r) => s + Number(r.form_start_count || 0), 0);
+
+    const uniqueVisitors =
+      rangeKey === "today"
+        ? Math.max(ga4UsersDailySum + liveVisitors.size, consentVisitorsSet.size)
+        : Math.max(ga4FirstVisitsSum + liveVisitors.size, ga4UsersDailySum > 0 ? ga4FirstVisitsSum + liveVisitors.size : 0, consentVisitorsSet.size);
+
+    const uniqueSessions = ga4SessionsSum + liveSessions.size;
+    const pageViews = ga4PageViewsSum + livePageViews;
+    const productViews = ga4ViewItemSum + liveProductViews;
+    const addToCartCount = ga4AddToCartSum + liveAddToCart;
+    const checkoutCount = ga4CheckoutSum + liveCheckoutCount;
+
+    // Canali (GA4 breakdown nel periodo multi-giorno + post-sync live)
+    const mergedChannels = new Map<string, { label: string; visitors: number; sessions: number }>();
+    const includeBreakdown = rangeKey !== "today" && latestGa4Breakdown;
+
+    if (includeBreakdown && Array.isArray(latestGa4Breakdown.sources)) {
+      for (const s of latestGa4Breakdown.sources) {
+        const mapped = normalizeGa4SourceChannel(String(s.sourceMedium || ""));
+        const prev = mergedChannels.get(mapped.key) || { label: mapped.label, visitors: 0, sessions: 0 };
+        prev.visitors += Number(s.users || 0);
+        prev.sessions += Number(s.sessions || 0);
+        mergedChannels.set(mapped.key, prev);
+      }
+    }
+    for (const [key, val] of postChannelMap.entries()) {
+      const label = CHANNEL_LABELS[key] || key;
+      const prev = mergedChannels.get(key) || { label, visitors: 0, sessions: 0 };
+      prev.visitors += val.visitors.size;
+      prev.sessions += val.sessions.size;
+      mergedChannels.set(key, prev);
+    }
+
+    const totalChannelSessions = Array.from(mergedChannels.values()).reduce(
+      (sum, c) => sum + c.sessions,
+      0,
+    );
+    const channels = Array.from(mergedChannels.entries())
+      .map(([key, val]) => ({
+        key,
+        label: val.label,
+        visitors: val.visitors,
+        events: val.sessions,
+        percentage:
+          totalChannelSessions > 0
+            ? Number(((val.sessions / totalChannelSessions) * 100).toFixed(1))
+            : 0,
+      }))
+      .sort((a, b) => b.events - a.events || b.visitors - a.visitors);
+
+    // Dispositivi
+    const devBase = { mobile: 0, desktop: 0, tablet: 0 };
+    if (includeBreakdown && Array.isArray(latestGa4Breakdown.devices)) {
+      for (const d of latestGa4Breakdown.devices) {
+        const k: "mobile" | "tablet" | "desktop" =
+          d.device === "mobile" || d.device === "tablet" ? d.device : "desktop";
+        devBase[k] += Number(d.users || 0);
+      }
+    }
+    const devMobile = devBase.mobile + postDeviceMap.mobile.visitors.size;
+    const devDesktop = devBase.desktop + postDeviceMap.desktop.visitors.size;
+    const devTablet = devBase.tablet + postDeviceMap.tablet.visitors.size;
+    const totalDevUsers = devMobile + devDesktop + devTablet;
+
+    const devices = [
+      {
+        key: "desktop" as const,
+        label: "Computer / Desktop",
+        visitors: devDesktop,
+        percentage: totalDevUsers > 0 ? Number(((devDesktop / totalDevUsers) * 100).toFixed(1)) : 0,
+      },
+      {
+        key: "mobile" as const,
+        label: "Smartphone",
+        visitors: devMobile,
+        percentage: totalDevUsers > 0 ? Number(((devMobile / totalDevUsers) * 100).toFixed(1)) : 0,
+      },
+      {
+        key: "tablet" as const,
+        label: "Tablet",
+        visitors: devTablet,
+        percentage: totalDevUsers > 0 ? Number(((devTablet / totalDevUsers) * 100).toFixed(1)) : 0,
+      },
+    ];
+
+    // Top Pagine (GA4 + live post-sync)
+    const mergedPages = new Map<string, { views: number; uniqueVisitors: number }>();
+    if (includeBreakdown && Array.isArray(latestGa4Breakdown.topPages)) {
+      for (const pg of latestGa4Breakdown.topPages) {
+        const path = String(pg.path || "/");
+        if (path.startsWith("/admin") || path.startsWith("/.well-known")) continue;
+        mergedPages.set(path, {
+          views: Number(pg.views || 0),
+          uniqueVisitors: Number(pg.uniqueVisitors || 0),
+        });
+      }
+    }
+    for (const [path, ps] of postPageStats.entries()) {
+      const prev = mergedPages.get(path) || { views: 0, uniqueVisitors: 0 };
+      prev.views += ps.views;
+      prev.uniqueVisitors += ps.visitors.size;
+      mergedPages.set(path, prev);
+    }
+
+    const topPages = Array.from(mergedPages.entries())
+      .map(([path, s]) => ({
+        path,
+        views: s.views,
+        uniqueVisitors: s.uniqueVisitors,
+      }))
+      .sort((a, b) => b.views - a.views)
+      .slice(0, 20);
+
+    // Top Prodotti & Top Brand (eventi view_item + pagine /prodotto/<slug> GA4 + /brand/<slug> GA4)
+    if (includeBreakdown && Array.isArray(latestGa4Breakdown.topPages)) {
+      for (const pg of latestGa4Breakdown.topPages) {
+        const path = String(pg.path || "");
+        const views = Number(pg.views || 0);
+        if (path.startsWith("/prodotto/")) {
+          const slug = path.replace(/^\/prodotto\//, "");
+          const key = slug.split("-").pop()?.toUpperCase() || slug;
+          if (!productStats.has(key)) {
+            productStats.set(key, {
+              sku: key,
+              name: humanizeProductSlug(path),
+              brand: "Catalogo Storefront",
+              views: 0,
+              addToCart: 0,
+            });
+          }
+          productStats.get(key)!.views += views;
+        } else if (path.startsWith("/brand/")) {
+          const bSlug = path.replace(/^\/brand\//, "");
+          if (bSlug) {
+            const label = bSlug.charAt(0).toUpperCase() + bSlug.slice(1);
+            if (!brandStats.has(label)) brandStats.set(label, { brand: label, views: 0, addToCart: 0 });
+            brandStats.get(label)!.views += views;
+          }
+        }
+      }
+    }
+
+    const topProducts = Array.from(productStats.values())
+      .sort((a, b) => b.addToCart * 3 + b.views - (a.addToCart * 3 + a.views))
+      .slice(0, 15);
+
+    const topBrands = Array.from(brandStats.values())
+      .sort((a, b) => b.views + b.addToCart * 3 - (a.views + a.addToCart * 3))
+      .slice(0, 12);
+
+    // Vendite reali nel periodo
     const sales = salesRes.data || [];
     let totalRevenue = 0;
     let onlineRevenue = 0;
@@ -299,162 +609,37 @@ export async function GET(req: Request) {
       0,
     );
 
+    const effectivePdpVisitors = Math.max(
+      pdpVisitors.size,
+      includeBreakdown ? Number(latestGa4Breakdown?.viewItemUsers || 0) : 0,
+      productViews > 0 ? Math.min(uniqueVisitors, Math.max(pdpVisitors.size, 1)) : 0,
+    );
+    const effectiveCartUsers = Math.max(cartVisitors.size, recoverableCartsInRange.length);
     const effectiveBuyers = Math.max(buyerVisitors.size, onlineSalesCount);
-    const uniqueVisitors = visitorsSet.size;
-    const uniqueSessions = sessionsSet.size;
 
     const pdpRate =
-      uniqueVisitors > 0 ? Number(((pdpVisitors.size / uniqueVisitors) * 100).toFixed(1)) : 0;
+      uniqueVisitors > 0 ? Number(((effectivePdpVisitors / uniqueVisitors) * 100).toFixed(1)) : 0;
     const cartRate =
-      pdpVisitors.size > 0 ? Number(((cartVisitors.size / pdpVisitors.size) * 100).toFixed(1)) : 0;
+      effectivePdpVisitors > 0
+        ? Number(((effectiveCartUsers / effectivePdpVisitors) * 100).toFixed(1))
+        : 0;
     const checkoutRate =
-      cartVisitors.size > 0
-        ? Number(((checkoutVisitors.size / cartVisitors.size) * 100).toFixed(1))
+      effectiveCartUsers > 0
+        ? Number(((checkoutVisitors.size / effectiveCartUsers) * 100).toFixed(1))
         : 0;
     const conversionRate =
       uniqueVisitors > 0 ? Number(((effectiveBuyers / uniqueVisitors) * 100).toFixed(2)) : 0;
 
-    let cartAbandonmentRate = 0;
-    if (cartVisitors.size > 0) {
-      cartAbandonmentRate = Number(
-        ((Math.max(0, cartVisitors.size - effectiveBuyers) / cartVisitors.size) * 100).toFixed(1),
-      );
-    } else if (recoverableCartsInRange.length + onlineSalesCount > 0) {
-      cartAbandonmentRate = Number(
-        (
-          (recoverableCartsInRange.length /
-            (recoverableCartsInRange.length + onlineSalesCount)) *
-          100
-        ).toFixed(1),
-      );
-    }
-
-    // Serie giornaliera continua sul periodo richiesto
-    const seriesDays = Math.min(90, Math.max(1, days));
-    const dailySeries: Array<{
-      date: string;
-      label: string;
-      visitors: number;
-      pageViews: number;
-      productViews: number;
-      addToCart: number;
-    }> = [];
-    const now = new Date();
-    for (let i = seriesDays - 1; i >= 0; i -= 1) {
-      const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
-      const isoDay = d.toISOString().slice(0, 10);
-      const entry = dailyMap.get(isoDay);
-      dailySeries.push({
-        date: isoDay,
-        label: `${d.getUTCDate().toString().padStart(2, "0")}/${(d.getUTCMonth() + 1)
-          .toString()
-          .padStart(2, "0")}`,
-        visitors: entry ? entry.visitors.size : 0,
-        pageViews: entry ? entry.pageViews : 0,
-        productViews: entry ? entry.productViews : 0,
-        addToCart: entry ? entry.addToCart : 0,
-      });
-    }
-
-    const totalChannelVisitors = Array.from(channelMap.values()).reduce(
-      (sum, c) => sum + c.visitors.size,
-      0,
-    );
-    const channels = Array.from(channelMap.entries())
-      .map(([key, val]) => ({
-        key,
-        label: CHANNEL_LABELS[key] || key,
-        visitors: val.visitors.size,
-        events: val.events,
-        percentage:
-          totalChannelVisitors > 0
-            ? Number(((val.visitors.size / totalChannelVisitors) * 100).toFixed(1))
-            : 0,
-      }))
-      .sort((a, b) => b.visitors - a.visitors || b.events - a.events);
-
-    const totalDevVisitors =
-      deviceVisitors.mobile.size + deviceVisitors.desktop.size + deviceVisitors.tablet.size;
-    const devices = [
-      {
-        key: "mobile",
-        label: "Smartphone",
-        visitors: deviceVisitors.mobile.size,
-        percentage:
-          totalDevVisitors > 0
-            ? Number(((deviceVisitors.mobile.size / totalDevVisitors) * 100).toFixed(1))
-            : 0,
-      },
-      {
-        key: "desktop",
-        label: "Computer / Desktop",
-        visitors: deviceVisitors.desktop.size,
-        percentage:
-          totalDevVisitors > 0
-            ? Number(((deviceVisitors.desktop.size / totalDevVisitors) * 100).toFixed(1))
-            : 0,
-      },
-      {
-        key: "tablet",
-        label: "Tablet",
-        visitors: deviceVisitors.tablet.size,
-        percentage:
-          totalDevVisitors > 0
-            ? Number(((deviceVisitors.tablet.size / totalDevVisitors) * 100).toFixed(1))
-            : 0,
-      },
-    ];
-
-    const topPages = Array.from(pageStats.entries())
-      .map(([path, s]) => ({
-        path,
-        views: s.views,
-        uniqueVisitors: s.visitors.size,
-      }))
-      .sort((a, b) => b.views - a.views)
-      .slice(0, 10);
-
-    const topProducts = Array.from(productStats.values())
-      .sort((a, b) => b.addToCart * 3 + b.views - (a.addToCart * 3 + a.views))
-      .slice(0, 10);
-
-    const topBrands = Array.from(brandStats.values())
-      .sort((a, b) => b.views + b.addToCart * 3 - (a.views + a.addToCart * 3))
-      .slice(0, 10);
-
-    const consents = consentsRes.data || [];
-    const totalConsents = consents.length;
-    const consentVisitorsSet = new Set<string>();
-    const consentDayMap = new Map<string, { visitors: Set<string>; analyticsAccepted: number }>();
-
-    for (const c of consents) {
-      const vid = String(c.visitor_id || "");
-      const dayKey = toDayKey(c.created_at);
-      if (vid) consentVisitorsSet.add(vid);
-      if (dayKey) {
-        if (!consentDayMap.has(dayKey)) {
-          consentDayMap.set(dayKey, { visitors: new Set(), analyticsAccepted: 0 });
-        }
-        const entry = consentDayMap.get(dayKey)!;
-        if (vid) entry.visitors.add(vid);
-        if (c.categories?.analytics) entry.analyticsAccepted += 1;
-      }
-    }
-
-    const consentsByDay = Array.from(consentDayMap.entries())
-      .map(([date, val]) => {
-        const [, mm, dd] = date.split("-");
-        return {
-          date,
-          label: `${dd}/${mm}`,
-          uniqueVisitors: val.visitors.size,
-          analyticsAccepted: val.analyticsAccepted,
-        };
-      })
-      .sort((a, b) => a.date.localeCompare(b.date));
-
-    const analyticsAccepted = consents.filter((c) => Boolean(c.categories?.analytics)).length;
-    const marketingAccepted = consents.filter((c) => Boolean(c.categories?.marketing)).length;
+    const cartAbandonmentRate =
+      effectiveCartUsers + onlineSalesCount > 0
+        ? Number(
+            (
+              (Math.max(0, effectiveCartUsers - effectiveBuyers) /
+                Math.max(effectiveCartUsers, effectiveCartUsers + onlineSalesCount)) *
+              100
+            ).toFixed(1),
+          )
+        : 0;
 
     const mappedCarts = recoverableCarts.slice(0, 20).map((cart) => ({
       id: String(cart.id),
@@ -489,6 +674,8 @@ export async function GET(req: Request) {
           productViews,
           addToCartCount,
           checkoutCount,
+          scrollEvents: ga4ScrollSum,
+          formStartEvents: ga4FormStartSum,
           onlinePurchases: onlineSalesCount,
           storeSalesCount,
           totalRevenue: Number(totalRevenue.toFixed(2)),
@@ -511,11 +698,12 @@ export async function GET(req: Request) {
             totalConsents > 0 ? Number(((analyticsAccepted / totalConsents) * 100).toFixed(1)) : 0,
           marketingConsentRate:
             totalConsents > 0 ? Number(((marketingAccepted / totalConsents) * 100).toFixed(1)) : 0,
+          ga4SyncedAt: latestGa4SyncedAt,
         },
         funnel: {
           visitors: uniqueVisitors,
-          productVisitors: pdpVisitors.size,
-          cartVisitors: cartVisitors.size,
+          productVisitors: effectivePdpVisitors,
+          cartVisitors: effectiveCartUsers,
           checkoutVisitors: checkoutVisitors.size,
           buyers: effectiveBuyers,
           pdpRate,
@@ -532,6 +720,7 @@ export async function GET(req: Request) {
         abandonedCarts: mappedCarts,
         trackingStatus: {
           firstPartyEnabled: true,
+          ga4Synced: ga4Rows.length > 0,
           ga4Configured: Boolean((process.env.NEXT_PUBLIC_GA4_ID || "").trim()),
           gtmConfigured: Boolean((process.env.NEXT_PUBLIC_GTM_ID || "").trim()),
           metaCapiConfigured: Boolean(

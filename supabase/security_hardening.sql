@@ -37,6 +37,23 @@ CREATE INDEX IF NOT EXISTS idx_analytics_events_name_created ON public.oroeco_an
 CREATE INDEX IF NOT EXISTS idx_analytics_events_visitor ON public.oroeco_analytics_events(visitor_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_analytics_events_path ON public.oroeco_analytics_events(page_path);
 
+CREATE TABLE IF NOT EXISTS public.oroeco_ga4_snapshots (
+  snapshot_date DATE PRIMARY KEY,
+  active_users INTEGER NOT NULL DEFAULT 0,
+  sessions INTEGER NOT NULL DEFAULT 0,
+  screen_page_views INTEGER NOT NULL DEFAULT 0,
+  view_item_count INTEGER NOT NULL DEFAULT 0,
+  add_to_cart_count INTEGER NOT NULL DEFAULT 0,
+  begin_checkout_count INTEGER NOT NULL DEFAULT 0,
+  purchases_count INTEGER NOT NULL DEFAULT 0,
+  user_engagement_count INTEGER NOT NULL DEFAULT 0,
+  scroll_count INTEGER NOT NULL DEFAULT 0,
+  form_start_count INTEGER NOT NULL DEFAULT 0,
+  first_visit_count INTEGER NOT NULL DEFAULT 0,
+  breakdown JSONB NOT NULL DEFAULT '{}'::jsonb,
+  synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 DO $$
 DECLARE
   pol RECORD;
