@@ -29,7 +29,7 @@ export async function generateMetadata({
     openGraph: {
       title: `${product.name} — ${product.brand}`,
       description: product.shortDescription ?? product.description.slice(0, 155),
-      images: [{ url: product.images[0] }],
+      ...(product.images[0] ? { images: [{ url: product.images[0] }] } : {}),
     },
   };
 }

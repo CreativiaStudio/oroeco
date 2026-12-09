@@ -33,6 +33,7 @@ import {
 import { SmartImage } from "@/components/ui/SmartImage";
 import { MediaLibrary } from "@/components/admin/MediaLibrary";
 import { cn, formatPrice } from "@/lib/utils";
+import { removeGalleryImageAt, sanitizeProductImages } from "@/lib/media";
 import {
   getProductVariants,
   normalizeAttributesWithVariants,
@@ -109,7 +110,7 @@ export function ProductInspectorModal({
       setStockQuantity(product.stockQuantity ?? 1);
       setShortDescription(product.shortDescription || "");
       setDescription(product.description || "");
-      const imgs = Array.isArray(product.images) && product.images.length > 0 ? product.images : [];
+      const imgs = sanitizeProductImages(product.images ?? []);
       setGalleryImages(imgs);
       setActiveImageIndex(0);
       setImageUrl(imgs[0] || "");
@@ -133,14 +134,52 @@ export function ProductInspectorModal({
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape" && isOpen) {
-        onClose();
+        if (mediaPickerMode) {
+          setMediaPickerMode(null);
+        } else {
+          onClose();
+        }
       }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, mediaPickerMode, onClose]);
 
   if (!isOpen || !product) return null;
+
+  const originalImages = sanitizeProductImages(product.images ?? []);
+  const currentCleanedImages = sanitizeProductImages(galleryImages);
+  const hasGalleryChanges =
+    originalImages.length !== currentCleanedImages.length ||
+    originalImages.some((img, idx) => img !== currentCleanedImages[idx]);
+
+  const handleDeletePhoto = (indexToRemove: number) => {
+    if (indexToRemove < 0 || indexToRemove >= galleryImages.length) return;
+    if (
+      galleryImages.length === 1 &&
+      !window.confirm(
+        "Eliminare l'ultima foto di questo prodotto? Il prodotto resterà senza immagini finché non ne aggiungerai una nuova.",
+      )
+    ) {
+      return;
+    }
+
+    const result = removeGalleryImageAt(galleryImages, activeImageIndex, indexToRemove);
+    setGalleryImages(result.images);
+    setActiveImageIndex(result.activeIndex);
+    setImageUrl(result.activeUrl);
+
+    if (result.removedUrl && !result.images.includes(result.removedUrl)) {
+      const fallbackVariantImage = result.images[0] || "";
+      setVariants((prev) =>
+        prev.map((variant) =>
+          variant.image === result.removedUrl
+            ? { ...variant, image: fallbackVariantImage }
+            : variant,
+        ),
+      );
+    }
+  };
 
   // Calculations
   const taxableBase = price > 0 ? +(price / 1.22).toFixed(2) : 0;
@@ -245,7 +284,7 @@ export function ProductInspectorModal({
       description,
       sku: sku.trim(),
       barcode: barcode.trim(),
-      images: galleryImages.length > 0 ? galleryImages : product.images,
+      images: sanitizeProductImages(galleryImages),
       attributes: normalized.attributes,
       approvalStatus: statusOverride || product.approvalStatus || "pending_approval",
     };
@@ -391,8 +430,9 @@ export function ProductInspectorModal({
                 {/* Immagine Principale Attiva */}
                 <div className="group relative aspect-square w-full bg-white">
                   <SmartImage
-                    src={galleryImages[activeImageIndex] || imageUrl || product.images[0]}
+                    src={galleryImages[activeImageIndex] || imageUrl || undefined}
                     alt={name}
+                    fallbackLabel={name}
                     className="h-full w-full object-cover"
                   />
 
@@ -400,9 +440,28 @@ export function ProductInspectorModal({
                   <div className="absolute left-2.5 top-2.5 z-10 flex items-center gap-1.5 rounded-full bg-black/75 px-2.5 py-1 text-[0.65rem] font-medium text-white shadow backdrop-blur-sm">
                     <ImageIcon className="h-3 w-3 text-[#C5A059]" />
                     <span>
-                      Foto {activeImageIndex + 1} di {Math.max(galleryImages.length, 1)}
+                      {galleryImages.length > 0
+                        ? `Foto ${activeImageIndex + 1} di ${galleryImages.length}`
+                        : "Nessuna foto"}
                     </span>
                   </div>
+
+                  {/* Pulsante Elimina Foto Attiva */}
+                  {galleryImages.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeletePhoto(activeImageIndex);
+                      }}
+                      className="absolute right-2.5 top-2.5 z-10 inline-flex items-center gap-1 rounded-full bg-red-600/90 px-2.5 py-1 text-[0.65rem] font-semibold text-white shadow backdrop-blur-sm transition-colors hover:bg-red-700 cursor-pointer"
+                      title={`Elimina foto ${activeImageIndex + 1}`}
+                      aria-label={`Elimina foto ${activeImageIndex + 1}`}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>Elimina</span>
+                    </button>
+                  )}
 
                   {/* Frecce Navigazione Galleria (visibili se > 1 foto) */}
                   {galleryImages.length > 1 && (
@@ -442,34 +501,50 @@ export function ProductInspectorModal({
                   <div className="border-t border-[#E5E0D5] bg-[#FAF8F5] p-2.5">
                     <div className="mb-1.5 flex items-center justify-between text-[0.65rem] font-bold uppercase tracking-wider text-graphite-soft">
                       <span>Miniature Galleria ({galleryImages.length} scatti)</span>
-                      <span className="text-[#C5A059]">Clicca per ingrandire</span>
+                      <span className="text-[#C5A059]">Clicca per vedere · × per eliminare</span>
                     </div>
                     <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-thin">
                       {galleryImages.map((img, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => {
-                            setActiveImageIndex(idx);
-                            setImageUrl(img);
-                          }}
-                          className={cn(
-                            "group/thumb relative h-14 w-14 shrink-0 overflow-hidden rounded border transition-all cursor-pointer",
-                            activeImageIndex === idx
-                              ? "border-[#C5A059] ring-2 ring-[#C5A059]/60 shadow-sm scale-105"
-                              : "border-[#E5E0D5] opacity-65 hover:opacity-100 hover:border-[#C5A059]"
-                          )}
-                          title={`Vedi foto ${idx + 1}`}
+                        <div
+                          key={`${img}-${idx}`}
+                          className="group/thumb relative h-14 w-14 shrink-0"
                         >
-                          <SmartImage
-                            src={img}
-                            alt={`${name} - foto ${idx + 1}`}
-                            className="h-full w-full object-cover"
-                          />
-                          <span className="absolute bottom-0 right-0 rounded-tl bg-black/70 px-1 font-mono text-[0.55rem] font-bold text-white">
-                            {idx + 1}
-                          </span>
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveImageIndex(idx);
+                              setImageUrl(img);
+                            }}
+                            className={cn(
+                              "relative h-full w-full overflow-hidden rounded border transition-all cursor-pointer",
+                              activeImageIndex === idx
+                                ? "border-[#C5A059] ring-2 ring-[#C5A059]/60 shadow-sm scale-105"
+                                : "border-[#E5E0D5] opacity-65 hover:opacity-100 hover:border-[#C5A059]"
+                            )}
+                            title={`Vedi foto ${idx + 1}`}
+                          >
+                            <SmartImage
+                              src={img}
+                              alt={`${name} - foto ${idx + 1}`}
+                              className="h-full w-full object-cover"
+                            />
+                            <span className="absolute bottom-0 right-0 rounded-tl bg-black/70 px-1 font-mono text-[0.55rem] font-bold text-white">
+                              {idx + 1}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeletePhoto(idx);
+                            }}
+                            className="absolute right-0.5 top-0.5 z-10 grid h-5 w-5 place-items-center rounded-full bg-red-600/90 text-white shadow transition-colors hover:bg-red-700 cursor-pointer"
+                            title={`Elimina foto ${idx + 1}`}
+                            aria-label={`Elimina foto ${idx + 1}`}
+                          >
+                            <X className="h-3 w-3" strokeWidth={2.5} />
+                          </button>
+                        </div>
                       ))}
                     </div>
                   </div>
@@ -479,10 +554,16 @@ export function ProductInspectorModal({
                 <div className="border-t border-[#E5E0D5] bg-white p-3">
                   <div className="flex items-center justify-between">
                     <label className="block text-[0.68rem] font-bold uppercase tracking-wider text-graphite-soft">
-                      URL Foto Attiva ({activeImageIndex + 1} di {Math.max(galleryImages.length, 1)})
+                      {galleryImages.length > 0
+                        ? `URL Foto Attiva (${activeImageIndex + 1} di ${galleryImages.length})`
+                        : "URL Foto Prodotto"}
                     </label>
                     <span className="text-[0.65rem] font-medium text-[#C5A059]">
-                      {galleryImages.length > 1 ? `${galleryImages.length} foto ufficiali` : "Singola foto"}
+                      {galleryImages.length > 1
+                        ? `${galleryImages.length} foto ufficiali`
+                        : galleryImages.length === 1
+                          ? "Singola foto"
+                          : "Nessuna foto"}
                     </span>
                   </div>
                   <input
@@ -492,6 +573,9 @@ export function ProductInspectorModal({
                       const newUrl = e.target.value;
                       setImageUrl(newUrl);
                       setGalleryImages((prev) => {
+                        if (prev.length === 0) {
+                          return newUrl.trim() ? [newUrl] : [];
+                        }
                         const copy = [...prev];
                         copy[activeImageIndex] = newUrl;
                         return copy;
@@ -504,7 +588,7 @@ export function ProductInspectorModal({
                     <button
                       type="button"
                       onClick={() => setMediaPickerMode("replace")}
-                      className="inline-flex items-center gap-1.5 rounded-sm bg-[#012236] px-2.5 py-1 text-[0.68rem] font-semibold text-white hover:bg-[#023352]"
+                      className="inline-flex items-center gap-1.5 rounded-sm bg-[#012236] px-2.5 py-1 text-[0.68rem] font-semibold text-white hover:bg-[#023352] cursor-pointer"
                     >
                       <ImageIcon className="h-3.5 w-3.5 text-[#C5A059]" />
                       <span>Scegli da Libreria Media</span>
@@ -512,12 +596,30 @@ export function ProductInspectorModal({
                     <button
                       type="button"
                       onClick={() => setMediaPickerMode("add")}
-                      className="inline-flex items-center gap-1 rounded-sm border border-[#E5E0D5] bg-[#F8F7F4] px-2.5 py-1 text-[0.68rem] font-medium text-ink hover:border-[#C5A059]"
+                      className="inline-flex items-center gap-1 rounded-sm border border-[#E5E0D5] bg-[#F8F7F4] px-2.5 py-1 text-[0.68rem] font-medium text-ink hover:border-[#C5A059] cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5 text-[#C5A059]" />
                       <span>Aggiungi foto alla galleria</span>
                     </button>
+                    {galleryImages.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePhoto(activeImageIndex)}
+                        className="inline-flex items-center gap-1 rounded-sm border border-red-200 bg-red-50 px-2.5 py-1 text-[0.68rem] font-semibold text-red-700 transition-colors hover:border-red-400 hover:bg-red-100 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Elimina foto</span>
+                      </button>
+                    )}
                   </div>
+                  {hasGalleryChanges && (
+                    <p className="mt-2 flex items-center gap-1.5 rounded-sm border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[0.68rem] font-medium text-amber-800">
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                      <span>
+                        Galleria modificata: clicca &quot;Salva Modifiche&quot; in basso per confermare.
+                      </span>
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -808,7 +910,7 @@ export function ProductInspectorModal({
                         {
                           id: `modello-${nextIdx}-${Date.now().toString(36).slice(-3)}`,
                           label: `Modello ${nextIdx}`,
-                          image: galleryImages[0] || product.images[0] || "",
+                          image: galleryImages[0] || "",
                           stock: 0,
                         },
                       ]);
@@ -829,7 +931,7 @@ export function ProductInspectorModal({
                       >
                         <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded border border-[#E5E0D5] bg-white">
                           <SmartImage
-                            src={variant.image || galleryImages[0] || product.images[0]}
+                            src={variant.image || galleryImages[0] || undefined}
                             alt={variant.label}
                             className="h-full w-full bg-white"
                             imageClassName="object-contain"
@@ -1060,20 +1162,20 @@ export function ProductInspectorModal({
               onClose={() => setMediaPickerMode(null)}
               onSelect={(item) => {
                 if (mediaPickerMode === "add") {
-                  setGalleryImages((prev) => {
-                    const next = [...prev, item.url];
-                    setActiveImageIndex(next.length - 1);
-                    return next;
-                  });
+                  const next = [...galleryImages, item.url];
+                  setGalleryImages(next);
+                  setActiveImageIndex(next.length - 1);
                   setImageUrl(item.url);
                 } else {
                   setImageUrl(item.url);
-                  setGalleryImages((prev) => {
-                    if (prev.length === 0) return [item.url];
-                    const copy = [...prev];
+                  if (galleryImages.length === 0) {
+                    setGalleryImages([item.url]);
+                    setActiveImageIndex(0);
+                  } else {
+                    const copy = [...galleryImages];
                     copy[activeImageIndex] = item.url;
-                    return copy;
-                  });
+                    setGalleryImages(copy);
+                  }
                 }
                 setMediaPickerMode(null);
               }}

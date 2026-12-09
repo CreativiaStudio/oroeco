@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { getCachedServiceSupabase, getServiceSupabase } from "@/lib/supabase";
+import { sanitizeProductImages } from "@/lib/media";
 import {
   depleteVariantStock,
   normalizeAttributesWithVariants,
@@ -783,7 +784,7 @@ export async function updateProductDetails(
       payload.in_stock = normalized.totalStock > 0;
     }
   }
-  if (updates.images !== undefined) payload.images = updates.images;
+  if (updates.images !== undefined) payload.images = sanitizeProductImages(updates.images);
 
   const { data, error } = await serviceClient
     .from("oroeco_products")
