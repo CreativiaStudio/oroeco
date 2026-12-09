@@ -92,3 +92,31 @@ export const brandLogoCardOpticalClass: Record<string, string> = {
 export function getBrandLogoCardOpticalClass(slug: string): string {
   return brandLogoCardOpticalClass[slug] ?? "h-[46px] sm:h-[52px]";
 }
+
+/**
+ * Classi di armonizzazione ottica compatte per il mega menu "Le Maison" (griglia 4x4).
+ */
+export const brandLogoCompactOpticalClass: Record<string, string> = {
+  guess: "h-[18px]",
+  bulova: "h-[19px]",
+  lladro: "h-[21px]",
+  unoaerre: "h-[22px]",
+  locman: "h-[22px]",
+  nihama: "h-[24px]",
+  golay: "h-[24px]",
+  amen: "h-[25px]",
+  stroili: "h-[26px]",
+  "paul-picot": "h-[28px]",
+  "gli-alberelli": "h-[30px]",
+  "dana-oro-9-kt": "h-[30px]",
+  gerba: "h-[33px]",
+  "villeroy-boch": "h-[33px]",
+  cuorematto: "h-[36px]",
+  "davite-delucchi": "h-[36px]",
+  ducati: "h-[36px]",
+  "cammeo-italiano": "h-[40px]",
+};
+
+export function getBrandLogoCompactOpticalClass(slug: string): string {
+  return brandLogoCompactOpticalClass[slug] ?? "h-[26px]";
+}

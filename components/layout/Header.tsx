@@ -14,6 +14,10 @@ import {
 } from "lucide-react";
 import { Logo } from "@/components/layout/Logo";
 import { SmartImage } from "@/components/ui/SmartImage";
+import {
+  getBrandLogoCompactOpticalClass,
+  getBrandLogoPath,
+} from "@/lib/brandLogos";
 import { isInStoreOnlyBrand } from "@/lib/brandPolicy";
 import { mainNav, type NavItem } from "@/lib/navigation";
 import type { Product } from "@/types/product";
@@ -32,99 +36,112 @@ function MegaPanel({ item, onClose }: { item: NavItem; onClose: () => void }) {
   const columns = item.columns ?? [];
   const children = item.children ?? [];
 
-  return (
-    <div className="w-full border-t border-[#dedede] bg-white text-[#020202] shadow-[0_24px_48px_-36px_rgba(10,10,10,0.28)]">
-      {isBrand ? (
-        <div className="container-luxe py-8">
-          <div className="flex flex-col gap-5">
-            <div className="flex items-center justify-between border-b border-[#f0ece4] pb-3">
-              <span className="eyebrow-muted">Le Maison</span>
-              <Link
-                href="/brand"
-                onClick={onClose}
-                className="inline-flex items-center gap-1.5 text-[0.7rem] font-semibold uppercase tracking-[0.2em] text-gold transition-colors hover:text-[#020202]"
-              >
-                Tutti i Brand →
-              </Link>
-            </div>
+  if (isBrand) {
+    return (
+      <div className="w-[min(48rem,calc(100vw-3rem))] rounded-b-sm border border-t-0 border-[#dedede] bg-white px-7 py-6 text-[#020202] shadow-[0_24px_48px_-28px_rgba(10,10,10,0.28)]">
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center justify-between border-b border-[#f0ece4] pb-3">
+            <span className="eyebrow-muted">Le Maison</span>
+            <Link
+              href="/brand"
+              onClick={onClose}
+              className="inline-flex items-center gap-1.5 text-[0.7rem] font-semibold uppercase tracking-[0.2em] text-gold transition-colors hover:text-[#020202]"
+            >
+              Tutti i Brand →
+            </Link>
+          </div>
 
-            <ul className="grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-3 lg:grid-cols-4">
-              {children.map((brand) => {
-                const slug = getBrandSlugFromHref(brand.href);
-                const inStoreOnly = isInStoreOnlyBrand(slug);
-                return (
-                  <li key={brand.href}>
+          <ul className="grid grid-cols-4 gap-2.5">
+            {children.map((brand) => {
+              const slug = getBrandSlugFromHref(brand.href);
+              const inStoreOnly = isInStoreOnlyBrand(slug);
+              return (
+                <li key={brand.href}>
+                  <Link
+                    href={brand.href}
+                    onClick={onClose}
+                    aria-label={brand.label}
+                    title={
+                      inStoreOnly
+                        ? `${brand.label} · In gioielleria`
+                        : brand.label
+                    }
+                    className="group flex h-[68px] flex-col items-center justify-center rounded-sm border border-[#f0ece4] bg-white px-3 py-2 transition-all duration-200 hover:border-gold hover:shadow-[0_10px_24px_-18px_rgba(2,2,2,0.25)]"
+                  >
+                    <img
+                      src={getBrandLogoPath(slug)}
+                      alt={brand.label}
+                      className={cn(
+                        getBrandLogoCompactOpticalClass(slug),
+                        "w-auto max-w-[130px] object-contain opacity-75 grayscale-[0.2] transition-all duration-300 group-hover:scale-105 group-hover:opacity-100 group-hover:grayscale-0",
+                      )}
+                    />
+                    {inStoreOnly ? (
+                      <span className="mt-1 text-[0.52rem] font-medium uppercase tracking-[0.14em] leading-none text-[#8a8078]">
+                        In gioielleria
+                      </span>
+                    ) : null}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-[min(42rem,calc(100vw-3rem))] rounded-b-sm border border-t-0 border-[#dedede] bg-white px-8 py-6 text-[#020202] shadow-[0_24px_48px_-28px_rgba(10,10,10,0.28)]">
+      <div className="flex flex-col items-center gap-4 text-center">
+        {columns.length > 0 ? (
+          columns.map((column) => (
+            <div key={column.heading} className="flex flex-col items-center gap-3">
+              <span className="eyebrow-muted">{column.heading}</span>
+              <ul className="flex flex-wrap items-center justify-center gap-x-7 gap-y-2.5">
+                {column.links.map((link) => (
+                  <li key={link.href}>
                     <Link
-                      href={brand.href}
+                      href={link.href}
                       onClick={onClose}
-                      className="inline-flex flex-wrap items-baseline gap-1.5 font-serif text-[0.9rem] uppercase tracking-[0.11em] text-[#020202] transition-colors hover:text-gold"
+                      className="font-serif text-[0.95rem] tracking-[0.06em] text-[#4e423e] transition-colors hover:text-gold"
                     >
-                      <span>{brand.label}</span>
-                      {inStoreOnly ? (
-                        <span className="text-[0.62rem] font-sans normal-case tracking-normal text-[#8a8078]">
-                          · In gioielleria
-                        </span>
-                      ) : null}
+                      {link.label}
                     </Link>
                   </li>
-                );
-              })}
+                ))}
+              </ul>
+            </div>
+          ))
+        ) : (
+          <div className="flex flex-col items-center gap-3">
+            <span className="eyebrow-muted">{item.label}</span>
+            <ul className="flex flex-wrap items-center justify-center gap-x-7 gap-y-2.5">
+              {children.map((link) => (
+                <li key={link.href}>
+                  <Link
+                    href={link.href}
+                    onClick={onClose}
+                    className="font-serif text-[0.95rem] tracking-[0.06em] text-[#4e423e] transition-colors hover:text-gold"
+                  >
+                    {link.label}
+                  </Link>
+                </li>
+              ))}
             </ul>
           </div>
-        </div>
-      ) : (
-        <div className="container-luxe py-8">
-          <div className="flex flex-col gap-5">
-            {columns.length > 0 ? (
-              columns.map((column) => (
-                <div key={column.heading} className="flex flex-col gap-4">
-                  <span className="eyebrow-muted">{column.heading}</span>
-                  <ul className="flex flex-wrap items-center gap-x-8 gap-y-3">
-                    {column.links.map((link) => (
-                      <li key={link.href}>
-                        <Link
-                          href={link.href}
-                          onClick={onClose}
-                          className="font-serif text-[0.96rem] tracking-[0.06em] text-[#4e423e] transition-colors hover:text-gold"
-                        >
-                          {link.label}
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))
-            ) : (
-              <div className="flex flex-col gap-4">
-                <span className="eyebrow-muted">{item.label}</span>
-                <ul className="flex flex-wrap items-center gap-x-8 gap-y-3">
-                  {children.map((link) => (
-                    <li key={link.href}>
-                      <Link
-                        href={link.href}
-                        onClick={onClose}
-                        className="font-serif text-[0.96rem] tracking-[0.06em] text-[#4e423e] transition-colors hover:text-gold"
-                      >
-                        {link.label}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
+        )}
 
-            <div className="border-t border-[#f0ece4] pt-4">
-              <Link
-                href={item.href}
-                onClick={onClose}
-                className="inline-flex items-center gap-1.5 text-[0.7rem] font-semibold uppercase tracking-[0.2em] text-gold transition-colors hover:text-[#020202]"
-              >
-                Esplora tutto {item.label} →
-              </Link>
-            </div>
-          </div>
+        <div className="w-full max-w-sm border-t border-[#f0ece4] pt-3.5 text-center">
+          <Link
+            href={item.href}
+            onClick={onClose}
+            className="inline-flex items-center gap-1.5 text-[0.7rem] font-semibold uppercase tracking-[0.2em] text-gold transition-colors hover:text-[#020202]"
+          >
+            Esplora tutto {item.label} →
+          </Link>
         </div>
-      )}
+      </div>
     </div>
   );
 }
@@ -330,11 +347,10 @@ export function Header() {
         </div>
 
         {activeMenu ? (
-          <div
-            className="absolute left-0 right-0 top-full hidden lg:block"
-            onMouseEnter={cancelClose}
-          >
-            <MegaPanel item={activeMenu} onClose={() => setOpenMenu(null)} />
+          <div className="pointer-events-none absolute left-0 right-0 top-full hidden lg:flex lg:justify-center lg:px-6">
+            <div onMouseEnter={cancelClose} className="pointer-events-auto">
+              <MegaPanel item={activeMenu} onClose={() => setOpenMenu(null)} />
+            </div>
           </div>
         ) : null}
       </header>
