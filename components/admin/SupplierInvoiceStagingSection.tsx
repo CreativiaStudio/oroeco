@@ -401,7 +401,7 @@ export function SupplierInvoiceStagingSection({
                 {committing ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    Salvataggio su Supabase…
+                    Salvataggio sul Database…
                   </>
                 ) : (
                   <>

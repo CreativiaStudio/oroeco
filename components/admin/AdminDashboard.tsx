@@ -111,8 +111,8 @@ const SECTIONS: SectionDef[] = [
   },
   {
     id: "media",
-    label: "Libreria Media (R2)",
-    caption: "Archivio Cloudflare foto & video",
+    label: "Libreria Media",
+    caption: "Archivio foto & video",
     icon: Images,
   },
   {
@@ -633,7 +633,7 @@ export function AdminDashboard() {
       })
       .catch((err) => {
         console.warn("Fallback catalogo locale:", err);
-        showInventoryError(`Impossibile sincronizzare con Supabase: ${err?.message || "errore di rete"}`);
+        showInventoryError(`Impossibile sincronizzare con il database: ${err?.message || "errore di rete"}`);
       })
       .finally(() => setLoadingDb(false));
   };
@@ -1256,10 +1256,10 @@ export function AdminDashboard() {
           <div className="border-t border-white/10 bg-[#011929]/80 px-6 py-5">
             <div className="flex items-center gap-2 text-[0.62rem] uppercase tracking-[0.14em] text-white/80">
               <Database className="h-3.5 w-3.5 text-emerald-400" />
-              Supabase Dedicato Attivo
+              Database Dedicato Attivo
             </div>
             <p className="mt-1.5 text-[0.62rem] leading-relaxed text-white/50">
-              Connessione istanza Oroeco (cuztyagbckeyljlhhzvr). Keepalive giornaliero attivo.
+              Connessione database dedicato Oroeco. Keepalive giornaliero attivo.
             </p>
           </div>
         </aside>
@@ -1270,41 +1270,61 @@ export function AdminDashboard() {
         <div className="flex min-w-0 flex-1 flex-col">
           {/* TOPBAR OPERATIVA */}
           <header className="sticky top-0 z-30 border-b border-[#011929] bg-[#012236] text-white">
-            <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 md:px-8">
-              <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3 md:px-6 lg:flex-nowrap">
+              <div className="flex min-w-0 shrink-0 items-center gap-3">
                 <Logo variant="wordmark" tone="light" className="h-8 w-auto lg:hidden" />
-                <div>
-                  <p className="text-[0.6rem] uppercase tracking-[0.22em] text-[#C5A059]">
+                <div className="min-w-0">
+                  <p className="whitespace-nowrap text-[0.58rem] uppercase tracking-[0.2em] text-[#C5A059]">
                     Gestionale ORO&amp;CO · Amministrazione
                   </p>
-                  <h1 className="font-serif text-xl leading-tight text-white">
+                  <h1 className="whitespace-nowrap font-serif text-lg leading-tight text-white">
                     {activeMeta.label}
                   </h1>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className="inline-flex items-center gap-2 rounded-sm border border-white/15 bg-white/5 px-3 py-1.5 text-[0.68rem] text-white/85">
+              <div className="flex flex-wrap items-center justify-end gap-1.5 lg:flex-nowrap">
+                <span
+                  title="Cassa Axon Aura RT: Online (192.168.1.150:9100)"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border border-white/15 bg-white/5 px-2.5 py-1.5 text-[0.64rem] text-white/85"
+                >
                   <LiveDot tone="green" />
-                  Cassa Axon Aura RT: Online (192.168.1.150:9100)
+                  <span>
+                    Cassa Axon Aura RT: Online
+                    <span className="hidden 2xl:inline"> (192.168.1.150:9100)</span>
+                  </span>
                 </span>
-                <span className="inline-flex items-center gap-2 rounded-sm border border-white/15 bg-white/5 px-3 py-1.5 text-[0.68rem] text-white/85">
+                <span
+                  title="Database Cloud: Connesso (Oroeco)"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border border-white/15 bg-white/5 px-2.5 py-1.5 text-[0.64rem] text-white/85"
+                >
                   <LiveDot tone="green" />
-                  Supabase Cloud: Connesso (Oroeco)
+                  <span>
+                    Database: Connesso
+                    <span className="hidden 2xl:inline"> (Oroeco)</span>
+                  </span>
                 </span>
                 <Link
                   href="/admin/cassa"
-                  className="inline-flex items-center gap-2 rounded-sm bg-[#C5A059] px-4 py-2 text-[0.68rem] font-bold uppercase tracking-[0.12em] text-[#0A0A0A] transition-colors hover:bg-[#d4af37]"
+                  title="Apri Cassa Banco & Pistola Barcode"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm bg-[#C5A059] px-3 py-1.5 text-[0.64rem] font-bold uppercase tracking-[0.1em] text-[#0A0A0A] transition-colors hover:bg-[#d4af37]"
                 >
-                  <ScanBarcode className="h-4 w-4" strokeWidth={2.2} />
-                  Apri Cassa Banco &amp; Pistola Barcode
+                  <ScanBarcode className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                  <span>
+                    Apri Cassa Banco
+                    <span className="hidden 2xl:inline"> &amp; Pistola Barcode</span>
+                  </span>
                 </Link>
                 <Link
                   href="/"
-                  className="inline-flex items-center gap-2 rounded-sm border border-white/20 px-3.5 py-2 text-[0.68rem] font-semibold uppercase tracking-[0.12em] text-white/80 transition-colors hover:border-[#C5A059] hover:text-[#C5A059]"
+                  title="Vedi Sito Pubblico"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border border-white/20 px-2.5 py-1.5 text-[0.64rem] font-semibold uppercase tracking-[0.1em] text-white/80 transition-colors hover:border-[#C5A059] hover:text-[#C5A059]"
                 >
-                  <Store className="h-3.5 w-3.5" strokeWidth={2} />
-                  Vedi Sito Pubblico
+                  <Store className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                  <span>
+                    Vedi Sito
+                    <span className="hidden 2xl:inline"> Pubblico</span>
+                  </span>
                 </Link>
                 <button
                   type="button"
@@ -1312,10 +1332,10 @@ export function AdminDashboard() {
                     await fetch("/api/admin/auth/logout", { method: "POST" }).catch(() => null);
                     window.location.href = "/admin/login";
                   }}
-                  className="inline-flex items-center gap-2 rounded-sm border border-red-400/40 bg-red-500/10 px-3.5 py-2 text-[0.68rem] font-semibold uppercase tracking-[0.12em] text-red-200 transition-colors hover:border-red-300 hover:bg-red-500/20 hover:text-white"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border border-red-400/40 bg-red-500/10 px-2.5 py-1.5 text-[0.64rem] font-semibold uppercase tracking-[0.1em] text-red-200 transition-colors hover:border-red-300 hover:bg-red-500/20 hover:text-white"
                 >
-                  <LogOut className="h-3.5 w-3.5" strokeWidth={2} />
-                  Esci
+                  <LogOut className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                  <span>Esci</span>
                 </button>
               </div>
             </div>
@@ -1498,12 +1518,12 @@ export function AdminDashboard() {
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
                             <p className="text-sm font-semibold text-ink">
-                              Supabase Cloud Dedicato
+                              Database Cloud Dedicato
                             </p>
                             <LiveDot tone="green" />
                           </div>
                           <p className="text-xs text-graphite">
-                            Connesso (Istanza Oroeco)
+                            Connesso (Archivio Oroeco)
                           </p>
                         </div>
                       </li>
@@ -1554,7 +1574,7 @@ export function AdminDashboard() {
                           Magazzino &amp; Approvazione Catalogo Gioielli
                         </h2>
                         <p className="text-xs text-graphite-soft">
-                          {filteredProducts.length} articoli visualizzati · Database Supabase Dedicato Oroeco
+                          {filteredProducts.length} articoli visualizzati · Database Dedicato Oroeco
                         </p>
                       </div>
                     </div>
@@ -1676,36 +1696,36 @@ export function AdminDashboard() {
                     </div>
                   ) : null}
 
-                  {/* Barra di ricerca + filtri */}
-                  <div className="mt-5 flex flex-col gap-3 lg:flex-row lg:items-center">
-                    <div className="flex flex-1 items-center gap-3 rounded-sm border border-[#E5E0D5] bg-[#F8F7F4] px-4 focus-within:border-[#C5A059]">
-                      <Search className="h-4 w-4 shrink-0 text-graphite-soft" />
+                  {/* Barra di ricerca + categorie + brand su una sola riga */}
+                  <div className="mt-5 flex flex-wrap items-center gap-2 lg:flex-nowrap">
+                    <div className="flex min-w-[140px] flex-1 items-center gap-2 rounded-sm border border-[#E5E0D5] bg-[#F8F7F4] px-3 focus-within:border-[#C5A059]">
+                      <Search className="h-3.5 w-3.5 shrink-0 text-graphite-soft" />
                       <input
                         value={query}
                         onChange={(event) => setQuery(event.target.value)}
-                        placeholder="Cerca per nome, SKU, barcode, brand o prezzo (es. 19,90)…"
-                        className="h-11 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-graphite-soft"
+                        placeholder="Cerca nome, SKU, codice o prezzo…"
+                        className="h-9 w-full min-w-0 bg-transparent text-xs text-ink outline-none placeholder:text-graphite-soft"
                       />
                       {query ? (
                         <button
                           type="button"
                           onClick={() => setQuery("")}
                           aria-label="Pulisci ricerca"
-                          className="text-graphite-soft hover:text-ink"
+                          className="shrink-0 text-graphite-soft hover:text-ink"
                         >
-                          <X className="h-4 w-4" />
+                          <X className="h-3.5 w-3.5" />
                         </button>
                       ) : null}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap shrink-0 items-center gap-1 lg:flex-nowrap">
                       {CATEGORY_FILTERS.map((category) => (
                         <button
                           key={category.id}
                           type="button"
                           onClick={() => setCategoryFilter(category.id)}
                           className={cn(
-                            "rounded-sm border px-3 py-2 text-[0.65rem] font-bold uppercase tracking-wider transition-colors",
+                            "shrink-0 whitespace-nowrap rounded-sm border px-2 py-2 text-[0.6rem] font-bold uppercase tracking-[0.06em] transition-colors",
                             categoryFilter === category.id
                               ? "border-[#C5A059] bg-[#C5A059] text-[#0A0A0A]"
                               : "border-[#E5E0D5] bg-white text-graphite hover:border-[#C5A059]",
@@ -1716,11 +1736,11 @@ export function AdminDashboard() {
                       ))}
                     </div>
 
-                    <div className="relative">
+                    <div className="relative shrink-0">
                       <select
                         value={brandFilter}
                         onChange={(event) => setBrandFilter(event.target.value)}
-                        className="h-11 w-full appearance-none rounded-sm border border-[#E5E0D5] bg-white px-4 pr-10 text-sm text-ink outline-none focus:border-[#C5A059] lg:w-64"
+                        className="h-9 w-full appearance-none rounded-sm border border-[#E5E0D5] bg-white pl-3 pr-8 text-xs text-ink outline-none focus:border-[#C5A059] lg:w-44 xl:w-52"
                       >
                         <option value="all">Tutti i brand ({allProducts.length})</option>
                         {availableBrands.map((brand) => (
@@ -1729,7 +1749,7 @@ export function AdminDashboard() {
                           </option>
                         ))}
                       </select>
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-graphite-soft" />
+                      <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-graphite-soft" />
                     </div>
                   </div>
 

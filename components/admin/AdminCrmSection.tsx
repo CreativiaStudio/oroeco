@@ -585,8 +585,8 @@ export function AdminCrmSection() {
     });
     setNotice(
       synced
-        ? `Cliente ${contact.firstName} ${contact.lastName} salvato su Supabase e nel CRM.`
-        : `Cliente ${contact.firstName} ${contact.lastName} salvato in locale (errore sincronizzazione Supabase).`,
+        ? `Cliente ${contact.firstName} ${contact.lastName} salvato sul Database e nel CRM.`
+        : `Cliente ${contact.firstName} ${contact.lastName} salvato in locale (errore sincronizzazione Database).`,
     );
   };
 
@@ -679,7 +679,7 @@ export function AdminCrmSection() {
     setNotice(
       ok
         ? `Appuntamento ${bookingId} aggiornato su "${nextStatus}".`
-        : `Impossibile aggiornare su Supabase lo stato di ${bookingId}.`,
+        : `Impossibile aggiornare sul Database lo stato di ${bookingId}.`,
     );
   };
 
@@ -786,7 +786,7 @@ export function AdminCrmSection() {
               <Calendar className="h-4 w-4 text-[#9A7D43]" aria-hidden="true" />
               Prenotazioni Online da `/appuntamento` ({webBookings.length})
             </p>
-            <span className="text-xs text-[#4E423E]">Sincronizzate con Supabase</span>
+            <span className="text-xs text-[#4E423E]">Sincronizzate con il Database</span>
           </div>
           <div className="divide-y divide-[#EFEAE0]">
             {webBookings.slice(0, 12).map((booking) => (

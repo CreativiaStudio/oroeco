@@ -497,7 +497,7 @@ export function ProductInspectorModal({
                         return copy;
                       });
                     }}
-                    placeholder="https://pub-....r2.dev/products/..."
+                    placeholder="https://.../products/..."
                     className="mt-1 w-full rounded-sm border border-[#E5E0D5] bg-white px-2.5 py-1.5 font-mono text-xs text-ink outline-none focus:border-[#C5A059]"
                   />
                   <div className="mt-2 flex flex-wrap gap-2">
@@ -507,7 +507,7 @@ export function ProductInspectorModal({
                       className="inline-flex items-center gap-1.5 rounded-sm bg-[#012236] px-2.5 py-1 text-[0.68rem] font-semibold text-white hover:bg-[#023352]"
                     >
                       <ImageIcon className="h-3.5 w-3.5 text-[#C5A059]" />
-                      <span>Scegli da Libreria R2</span>
+                      <span>Scegli da Libreria Media</span>
                     </button>
                     <button
                       type="button"

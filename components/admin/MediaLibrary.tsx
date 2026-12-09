@@ -136,7 +136,7 @@ export function MediaLibrary({
   const handleDelete = async (item: MediaLibraryItem) => {
     if (
       !window.confirm(
-        `Eliminare definitivamente "${item.filename}" da Cloudflare R2?`
+        `Eliminare definitivamente "${item.filename}" dalla libreria media?`
       )
     ) {
       return;
@@ -172,14 +172,14 @@ export function MediaLibrary({
         <div>
           <div className="flex items-center gap-2">
             <h2 className="font-serif text-xl text-ink">
-              Libreria Media Cloudflare R2
+              Libreria Media
             </h2>
             <span className="rounded-full bg-[#012236] px-2.5 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wider text-[#C5A059]">
               oroeco-media
             </span>
           </div>
           <p className="mt-0.5 text-xs text-graphite-soft">
-            Archivio centralizzato foto e video (0 MB su Supabase, Vercel e GitHub).
+            Archivio centralizzato foto e video del catalogo.
           </p>
         </div>
 
@@ -208,14 +208,14 @@ export function MediaLibrary({
             ) : (
               <ImagePlus className="h-4 w-4 text-[#C5A059]" />
             )}
-            <span>{uploading ? "Caricamento su R2..." : "Carica Media"}</span>
+            <span>{uploading ? "Caricamento in corso..." : "Carica Media"}</span>
           </button>
 
           <button
             type="button"
             onClick={() => fetchMedia(null, false)}
             className="inline-flex items-center gap-1.5 rounded-sm border border-[#E5E0D5] bg-white px-3 py-2 text-xs font-medium text-graphite hover:border-[#C5A059]"
-            title="Aggiorna elenco da R2"
+            title="Aggiorna elenco media"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           </button>
@@ -316,7 +316,7 @@ export function MediaLibrary({
       {loading && items.length === 0 ? (
         <div className="flex items-center justify-center py-16 text-xs text-graphite-soft">
           <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#C5A059]" />
-          Lettura archivio Cloudflare R2...
+          Caricamento libreria media...
         </div>
       ) : items.length === 0 ? (
         <div className="rounded-md border border-[#E5E0D5] bg-white py-14 text-center text-xs text-graphite-soft">
@@ -399,7 +399,7 @@ export function MediaLibrary({
                       disabled={deletingKey === item.key}
                       onClick={() => handleDelete(item)}
                       className="rounded-sm border border-[#E5E0D5] p-1 text-graphite-soft hover:border-red-300 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
-                      title="Elimina da R2"
+                      title="Elimina file"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>

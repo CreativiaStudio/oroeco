@@ -521,7 +521,7 @@ export function CassaTerminal() {
             if (!res.ok || !data?.success) {
               pushToast({
                 tone: "error",
-                title: "Errore sincronizzazione Supabase",
+                title: "Errore sincronizzazione Database",
                 message:
                   data?.error ||
                   `Vendita ${docId} registrata al banco, ma salvataggio DB fallito (HTTP ${res.status}).`,
@@ -530,10 +530,10 @@ export function CassaTerminal() {
             loadLiveCatalog();
           })
           .catch((err) => {
-            console.warn("[Oroeco POS] Supabase sync deferred:", err);
+            console.warn("[Oroeco POS] Database sync deferred:", err);
             pushToast({
               tone: "error",
-              title: "Errore rete Supabase",
+              title: "Errore rete Database",
               message: `Vendita ${docId} salvata in locale, sincronizzazione cloud non riuscita.`,
             });
           });
