@@ -4,6 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   BadgeCheck,
   Banknote,
   Barcode,
@@ -566,13 +569,19 @@ export function AdminDashboard() {
   const products = useMemo(() => getAllProducts(), []);
   const brands = useMemo(() => getAllBrands(), []);
 
+  // Prodotti & movimenti reali da Supabase + Workflow Approvazioni Renato
+  const [dbProducts, setDbProducts] = useState<Product[]>([]);
+  const [dbTransactions, setDbTransactions] = useState<InventoryTransaction[]>([]);
+  const [hasLoadedDbTransactions, setHasLoadedDbTransactions] = useState(false);
+  const [loadingDb, setLoadingDb] = useState(false);
+
   // Valori "live" solo dopo l'idratazione: SSR e primo render client coincidono.
   const liveStocks = mounted ? stocks : null;
-  const liveTransactions: InventoryTransaction[] = mounted ? transactions : [];
-
-  // Prodotti reali da Supabase & Workflow Approvazioni Renato
-  const [dbProducts, setDbProducts] = useState<Product[]>([]);
-  const [loadingDb, setLoadingDb] = useState(false);
+  const liveTransactions: InventoryTransaction[] = hasLoadedDbTransactions
+    ? dbTransactions
+    : mounted
+      ? transactions
+      : [];
   const [approvalTab, setApprovalTab] = useState<"all" | "online" | "cassa_only">("all");
   const [approvingIds, setApprovingIds] = useState<string[]>([]);
   const [stockUpdatingIds, setStockUpdatingIds] = useState<string[]>([]);
@@ -590,10 +599,25 @@ export function AdminDashboard() {
     setInventoryError(msg);
   };
 
-  // Caricamento asincrono prodotti reali da Supabase
+  const refreshDbTransactions = async () => {
+    try {
+      const res = await fetch("/api/admin/products?include=transactions", {
+        cache: "no-store",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && Array.isArray(data.transactions)) {
+        setDbTransactions(data.transactions);
+        setHasLoadedDbTransactions(true);
+      }
+    } catch {
+      // Silenzioso: non interrompe l'azione principale
+    }
+  };
+
+  // Caricamento asincrono prodotti reali e movimenti da Supabase
   const loadDbProducts = () => {
     setLoadingDb(true);
-    fetch("/api/admin/products")
+    fetch("/api/admin/products?include=transactions", { cache: "no-store" })
       .then(async (r) => {
         const data = await r.json().catch(() => ({}));
         if (!r.ok || !data.success) {
@@ -601,6 +625,10 @@ export function AdminDashboard() {
         }
         if (Array.isArray(data.products)) {
           setDbProducts(data.products);
+        }
+        if (Array.isArray(data.transactions)) {
+          setDbTransactions(data.transactions);
+          setHasLoadedDbTransactions(true);
         }
       })
       .catch((err) => {
@@ -663,7 +691,16 @@ export function AdminDashboard() {
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<"all" | ProductCategory>("all");
   const [brandFilter, setBrandFilter] = useState<string>("all");
+  const [priceSort, setPriceSort] = useState<"default" | "price_asc" | "price_desc">("default");
+  const [minPriceFilter, setMinPriceFilter] = useState("");
+  const [maxPriceFilter, setMaxPriceFilter] = useState("");
   const [inventoryNotice, setInventoryNotice] = useState<string | null>(null);
+
+  const cyclePriceSort = () => {
+    setPriceSort((prev) =>
+      prev === "default" ? "price_asc" : prev === "price_asc" ? "price_desc" : "default",
+    );
+  };
 
   // Conteggi Canale E-Commerce vs Solo Cassa
   const onlineCount = useMemo(
@@ -675,17 +712,23 @@ export function AdminDashboard() {
     [allProducts]
   );
 
-  // Marchi disponibili con conteggio dinamico dei prodotti
+  // Marchi disponibili nel backend (tutti i marchi censiti + eventuali marchi da Supabase)
   const availableBrands = useMemo(() => {
     const countsBySlug: Record<string, number> = {};
     const countsByName: Record<string, number> = {};
+    const extraBrands = new Map<string, string>();
 
     allProducts.forEach((p) => {
       if (p.brandSlug) countsBySlug[p.brandSlug] = (countsBySlug[p.brandSlug] || 0) + 1;
-      if (p.brand) countsByName[p.brand.toLowerCase()] = (countsByName[p.brand.toLowerCase()] || 0) + 1;
+      if (p.brand) {
+        countsByName[p.brand.toLowerCase()] = (countsByName[p.brand.toLowerCase()] || 0) + 1;
+        if (p.brandSlug) extraBrands.set(p.brandSlug, p.brand);
+      }
     });
 
+    const knownSlugs = new Set<string>();
     const list = brands.map((b) => {
+      knownSlugs.add(b.slug);
       const cSlug = countsBySlug[b.slug] || 0;
       const cName = countsByName[b.name.toLowerCase()] || 0;
       return {
@@ -696,12 +739,32 @@ export function AdminDashboard() {
       };
     });
 
+    for (const [slug, name] of extraBrands.entries()) {
+      if (!knownSlugs.has(slug)) {
+        const cSlug = countsBySlug[slug] || 0;
+        const cName = countsByName[name.toLowerCase()] || 0;
+        list.push({
+          id: `db-${slug}`,
+          slug,
+          name,
+          count: Math.max(cSlug, cName),
+        });
+      }
+    }
+
     return list.sort((a, b) => a.name.localeCompare(b.name, "it"));
   }, [allProducts, brands]);
 
   const filteredProducts = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return allProducts.filter((product) => {
+    const minVal = minPriceFilter.trim()
+      ? Number.parseFloat(minPriceFilter.replace(",", "."))
+      : Number.NaN;
+    const maxVal = maxPriceFilter.trim()
+      ? Number.parseFloat(maxPriceFilter.replace(",", "."))
+      : Number.NaN;
+
+    const filtered = allProducts.filter((product) => {
       // Filtro Canale E-Commerce vs Solo Cassa
       if (approvalTab === "online" && product.approvalStatus !== "approved") return false;
       if (approvalTab === "cassa_only" && product.approvalStatus === "approved") return false;
@@ -718,13 +781,38 @@ export function AdminDashboard() {
           normName === normFilter;
         if (!matches) return false;
       }
+
+      if (Number.isFinite(minVal) && product.price < minVal) return false;
+      if (Number.isFinite(maxVal) && product.price > maxVal) return false;
+
       if (!needle) return true;
-      const haystack = [product.name, product.sku, product.barcode, product.brand]
+      const priceFixed = product.price.toFixed(2);
+      const priceComma = priceFixed.replace(".", ",");
+      const priceRaw = String(product.price);
+      const priceRawComma = priceRaw.replace(".", ",");
+      const haystack = [
+        product.name,
+        product.sku,
+        product.barcode,
+        product.brand,
+        priceFixed,
+        priceComma,
+        priceRaw,
+        priceRawComma,
+      ]
         .join(" ")
         .toLowerCase();
       return haystack.includes(needle);
     });
-  }, [allProducts, query, categoryFilter, brandFilter, approvalTab]);
+
+    if (priceSort === "price_asc") {
+      return [...filtered].sort((a, b) => a.price - b.price);
+    }
+    if (priceSort === "price_desc") {
+      return [...filtered].sort((a, b) => b.price - a.price);
+    }
+    return filtered;
+  }, [allProducts, query, categoryFilter, brandFilter, approvalTab, minPriceFilter, maxPriceFilter, priceSort]);
 
   // Selezione multipla per modifiche massive (es. 30 prodotti in Solo Cassa)
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -916,6 +1004,7 @@ export function AdminDashboard() {
           updates: {
             name: updated.name,
             category: updated.category,
+            subcategory: updated.subcategory,
             subcategoryLabel: updated.subcategoryLabel,
             price: updated.price,
             supplierCost: updated.supplierCost,
@@ -944,6 +1033,7 @@ export function AdminDashboard() {
       );
       setInspectingProduct(normalizedUpdated);
       showInventoryNotice(`Prodotto "${updated.name}" salvato con successo!`);
+      void refreshDbTransactions();
     } catch (e: any) {
       const msg = e?.message || "Errore sconosciuto";
       showInventoryError(`Errore salvataggio "${updated.name}": ${msg}`);
@@ -957,8 +1047,8 @@ export function AdminDashboard() {
     setIsModalProcessing(true);
     try {
       await handleSaveProductDetails(productToApprove);
-      await handleApproveProduct(productToApprove);
       setInspectingProduct(null);
+      showInventoryNotice(`Prodotto "${productToApprove.name}" pubblicato online!`);
     } finally {
       setIsModalProcessing(false);
     }
@@ -968,8 +1058,8 @@ export function AdminDashboard() {
     setIsModalProcessing(true);
     try {
       await handleSaveProductDetails(productToReject);
-      await handleRejectProduct(productToReject);
       setInspectingProduct(null);
+      showInventoryNotice(`Prodotto "${productToReject.name}" impostato su Solo Cassa.`);
     } finally {
       setIsModalProcessing(false);
     }
@@ -1016,6 +1106,7 @@ export function AdminDashboard() {
         showInventoryNotice(
           `${delta > 0 ? "+1 pz caricato" : "-1 pz scaricato"} su ${product.name} → nuova giacenza: ${nextQty} pz (salvato su DB).`
         );
+        void refreshDbTransactions();
       } else {
         showInventoryError(
           `Errore aggiornamento giacenza "${product.name}": ${data.error || `HTTP ${res.status}`}`
@@ -1477,14 +1568,16 @@ export function AdminDashboard() {
                         <RefreshCw className={cn("h-3.5 w-3.5", loadingDb && "animate-spin")} />
                         Ricarica DB
                       </button>
-                      <button
-                        type="button"
-                        onClick={handleResetInventory}
-                        className="inline-flex items-center gap-2 rounded-sm border border-[#E5E0D5] bg-white px-3 py-2 text-[0.65rem] font-bold uppercase tracking-wider text-graphite transition-colors hover:border-[#C5A059] hover:text-ink"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        Ripristina Scorte
-                      </button>
+                      {dbProducts.length === 0 && (
+                        <button
+                          type="button"
+                          onClick={handleResetInventory}
+                          className="inline-flex items-center gap-2 rounded-sm border border-[#E5E0D5] bg-white px-3 py-2 text-[0.65rem] font-bold uppercase tracking-wider text-graphite transition-colors hover:border-[#C5A059] hover:text-ink"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Ripristina Scorte
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -1590,7 +1683,7 @@ export function AdminDashboard() {
                       <input
                         value={query}
                         onChange={(event) => setQuery(event.target.value)}
-                        placeholder="Cerca per nome, SKU, barcode EAN-13 o brand…"
+                        placeholder="Cerca per nome, SKU, barcode, brand o prezzo (es. 19,90)…"
                         className="h-11 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-graphite-soft"
                       />
                       {query ? (
@@ -1639,6 +1732,67 @@ export function AdminDashboard() {
                       <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-graphite-soft" />
                     </div>
                   </div>
+
+                  {/* Filtri e ordinamento prezzo */}
+                  <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-[#EFEAE0] pt-3">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[0.65rem] font-bold uppercase tracking-wider text-graphite-soft">
+                        Prezzo:
+                      </span>
+                      <div className="relative">
+                        <select
+                          value={priceSort}
+                          onChange={(e) =>
+                            setPriceSort(e.target.value as "default" | "price_asc" | "price_desc")
+                          }
+                          aria-label="Ordina per prezzo"
+                          className="h-9 appearance-none rounded-sm border border-[#E5E0D5] bg-white pl-3 pr-8 text-xs font-semibold text-ink outline-none focus:border-[#C5A059]"
+                        >
+                          <option value="default">Ordine predefinito</option>
+                          <option value="price_asc">Prezzo: crescente (dal più basso ↑)</option>
+                          <option value="price_desc">Prezzo: decrescente (dal più alto ↓)</option>
+                        </select>
+                        <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-graphite-soft" />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={minPriceFilter}
+                        onChange={(e) => setMinPriceFilter(e.target.value)}
+                        placeholder="Prezzo min €"
+                        aria-label="Prezzo minimo"
+                        className="h-9 w-28 rounded-sm border border-[#E5E0D5] bg-[#F8F7F4] px-2.5 text-xs text-ink outline-none focus:border-[#C5A059] placeholder:text-graphite-soft"
+                      />
+                      <span className="text-xs text-graphite-soft">–</span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={maxPriceFilter}
+                        onChange={(e) => setMaxPriceFilter(e.target.value)}
+                        placeholder="Prezzo max €"
+                        aria-label="Prezzo massimo"
+                        className="h-9 w-28 rounded-sm border border-[#E5E0D5] bg-[#F8F7F4] px-2.5 text-xs text-ink outline-none focus:border-[#C5A059] placeholder:text-graphite-soft"
+                      />
+                    </div>
+
+                    {(priceSort !== "default" || minPriceFilter || maxPriceFilter) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPriceSort("default");
+                          setMinPriceFilter("");
+                          setMaxPriceFilter("");
+                        }}
+                        className="inline-flex h-9 items-center gap-1 rounded-sm border border-[#E5E0D5] bg-white px-2.5 text-[0.68rem] font-semibold text-graphite transition-colors hover:border-[#C5A059] hover:text-ink"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        Azzera filtri prezzo
+                      </button>
+                    )}
+                  </div>
                 </Card>
 
                 <Card>
@@ -1659,7 +1813,28 @@ export function AdminDashboard() {
                           <th className="px-3.5 py-3 font-semibold">Articolo</th>
                           <th className="px-3 py-3 font-semibold">Codici &amp; Fornitore</th>
                           <th className="px-3 py-3 font-semibold">Costo &amp; Ricarico</th>
-                          <th className="px-3 py-3 text-right font-semibold">Prezzo Pubblico</th>
+                          <th className="px-3 py-3 text-right font-semibold">
+                            <button
+                              type="button"
+                              onClick={cyclePriceSort}
+                              title="Clicca per ordinare per prezzo (crescente / decrescente)"
+                              className={cn(
+                                "ml-auto inline-flex items-center gap-1.5 uppercase tracking-[0.14em] transition-colors cursor-pointer",
+                                priceSort !== "default"
+                                  ? "text-[#C5A059] font-bold"
+                                  : "text-graphite-soft hover:text-ink",
+                              )}
+                            >
+                              <span>Prezzo Pubblico</span>
+                              {priceSort === "price_asc" ? (
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              ) : priceSort === "price_desc" ? (
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              ) : (
+                                <ArrowUpDown className="h-3.5 w-3.5 opacity-70" />
+                              )}
+                            </button>
+                          </th>
                           <th className="px-3 py-3 text-center font-semibold">Giacenza</th>
                           <th className="px-3.5 py-3 text-center font-semibold">Canale &amp; Visibilità</th>
                         </tr>

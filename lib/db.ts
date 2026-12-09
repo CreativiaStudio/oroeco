@@ -5,6 +5,58 @@ import {
   sumVariantStock,
 } from "@/lib/variants";
 import type { Product, Brand } from "@/types/product";
+import type { InventoryMovementType, InventoryTransaction } from "@/types/cassa";
+
+const VALID_MOVEMENT_TYPES: ReadonlySet<InventoryMovementType> = new Set([
+  "pos_instore_sale",
+  "ecom_online_sale",
+  "restock",
+  "manual_adjustment",
+  "return_restock",
+  "return_damaged",
+]);
+
+function normalizeMovementType(raw: unknown): InventoryMovementType {
+  if (typeof raw === "string" && VALID_MOVEMENT_TYPES.has(raw as InventoryMovementType)) {
+    return raw as InventoryMovementType;
+  }
+  return "manual_adjustment";
+}
+
+/**
+ * Fetch recent inventory audit transactions from Supabase.
+ */
+export async function getDbInventoryTransactions(
+  limit = 500,
+): Promise<InventoryTransaction[]> {
+  const serviceClient = getServiceSupabase();
+  const { data, error } = await serviceClient
+    .from("oroeco_inventory_transactions")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+
+  if (error) {
+    console.error("Error fetching inventory transactions from Supabase:", error);
+    return [];
+  }
+
+  return (data || []).map((row: any) => ({
+    id: String(row.id),
+    productId: String(row.product_id || ""),
+    sku: String(row.sku || ""),
+    barcode: String(row.barcode || ""),
+    productName: String(row.product_name || ""),
+    changeQuantity: Number(row.change_quantity || 0),
+    previousQuantity: Number(row.previous_quantity || 0),
+    newQuantity: Number(row.new_quantity || 0),
+    movementType: normalizeMovementType(row.movement_type),
+    referenceId: String(row.reference_id || ""),
+    operator: String(row.operator || "Renato"),
+    notes: row.notes || undefined,
+    timestamp: String(row.created_at || new Date().toISOString()),
+  }));
+}
 
 /**
  * Fetch all brands from dedicated Supabase instance.
@@ -342,9 +394,26 @@ export async function updateProductDetails(
     sku?: string;
     attributes?: Record<string, any>;
     images?: string[];
-  }
+  },
+  operator = "Renato",
 ) {
   const serviceClient = getServiceSupabase();
+  let prevRow: {
+    sku: string | null;
+    barcode: string | null;
+    name: string | null;
+    stock_quantity: number | null;
+  } | null = null;
+
+  if (updates.stockQuantity !== undefined || updates.attributes !== undefined) {
+    const { data: current } = await serviceClient
+      .from("oroeco_products")
+      .select("sku, barcode, name, stock_quantity")
+      .eq("id", id)
+      .maybeSingle();
+    if (current) prevRow = current;
+  }
+
   const payload: any = { updated_at: new Date().toISOString() };
   if (updates.name !== undefined) payload.name = updates.name;
   if (updates.description !== undefined) payload.description = updates.description;
@@ -397,5 +466,32 @@ export async function updateProductDetails(
       "Salvataggio dettagli prodotto non applicato su Supabase (0 righe aggiornate: verificare SUPABASE_SERVICE_ROLE_KEY/RLS)."
     );
   }
+
+  if (
+    prevRow &&
+    typeof payload.stock_quantity === "number" &&
+    payload.stock_quantity !== Number(prevRow.stock_quantity || 0)
+  ) {
+    const prevQty = Number(prevRow.stock_quantity || 0);
+    const nextQty = payload.stock_quantity;
+    try {
+      await serviceClient.from("oroeco_inventory_transactions").insert({
+        product_id: id,
+        sku: data.sku || prevRow.sku || "",
+        barcode: data.barcode || prevRow.barcode || "",
+        product_name: data.name || prevRow.name || "",
+        change_quantity: nextQty - prevQty,
+        previous_quantity: prevQty,
+        new_quantity: nextQty,
+        movement_type: "manual_adjustment",
+        reference_id: `ADMIN-STOCK-${Date.now()}`,
+        operator: operator || "Renato",
+        notes: "Rettifica giacenza da Gestionale Admin",
+      });
+    } catch (logErr) {
+      console.error("Failed to record admin stock adjustment log:", logErr);
+    }
+  }
+
   return data;
 }

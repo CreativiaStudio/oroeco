@@ -516,11 +516,26 @@ export function CassaTerminal() {
             sdiIdentifier: saleType === "fattura" ? docId : undefined,
           }),
         })
-          .then(() => {
+          .then(async (res) => {
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data?.success) {
+              pushToast({
+                tone: "error",
+                title: "Errore sincronizzazione Supabase",
+                message:
+                  data?.error ||
+                  `Vendita ${docId} registrata al banco, ma salvataggio DB fallito (HTTP ${res.status}).`,
+              });
+            }
             loadLiveCatalog();
           })
           .catch((err) => {
             console.warn("[Oroeco POS] Supabase sync deferred:", err);
+            pushToast({
+              tone: "error",
+              title: "Errore rete Supabase",
+              message: `Vendita ${docId} salvata in locale, sincronizzazione cloud non riuscita.`,
+            });
           });
       } catch (err) {
         console.warn("[Oroeco POS] Fetch unavailable:", err);

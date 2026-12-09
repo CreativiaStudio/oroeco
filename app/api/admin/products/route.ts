@@ -3,11 +3,14 @@ import { NextResponse } from "next/server";
 import { getAdminSessionFromRequest } from "@/lib/adminAuth";
 import {
   getDbProducts,
+  getDbInventoryTransactions,
   updateProductApproval,
   batchApproveProducts,
   batchUpdateProductApproval,
   updateProductDetails,
 } from "@/lib/db";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   const session = await getAdminSessionFromRequest(req);
@@ -35,11 +38,19 @@ export async function GET(req: Request) {
       products = products.filter((p) => p.brandSlug === brand || p.brand.toLowerCase() === brand.toLowerCase());
     }
 
-    return NextResponse.json({
-      success: true,
-      total: products.length,
-      products,
-    });
+    const include = searchParams.get("include");
+    const transactions =
+      include === "transactions" ? await getDbInventoryTransactions(500) : undefined;
+
+    return NextResponse.json(
+      {
+        success: true,
+        total: products.length,
+        products,
+        ...(transactions !== undefined ? { transactions } : {}),
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    );
   } catch (error: any) {
     console.error("[API Admin Products GET] Error:", error);
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
@@ -80,7 +91,7 @@ export async function PATCH(req: Request) {
 
     // 4. Update details (prezzo, ricarico, categoria, giacenza)
     if (body.action === "update_details" && body.id && body.updates) {
-      const result = await updateProductDetails(body.id, body.updates);
+      const result = await updateProductDetails(body.id, body.updates, session.operator);
       revalidatePath("/", "layout");
       return NextResponse.json({ success: true, product: result });
     }

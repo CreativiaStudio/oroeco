@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { getAdminSessionFromRequest } from "@/lib/adminAuth";
 import { parseFatturaPaXml } from "@/lib/fatturaPaParser";
@@ -104,17 +105,34 @@ export async function POST(req: Request) {
       );
     }
 
-    const { data: allDbProducts, error } = await supabase
-      .from("oroeco_products")
-      .select("id, sku, barcode, name, brand_name, stock_quantity, price, approval_status")
-      .limit(4000);
+    const PAGE_SIZE = 1000;
+    const allDbProducts: {
+      id: string;
+      sku: string | null;
+      barcode: string | null;
+      name: string;
+      brand_name: string | null;
+      stock_quantity: number | null;
+      price: number | null;
+      approval_status: string | null;
+    }[] = [];
 
-    if (error) {
-      return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    for (let offset = 0; offset < 10000; offset += PAGE_SIZE) {
+      const { data, error } = await supabase
+        .from("oroeco_products")
+        .select("id, sku, barcode, name, brand_name, stock_quantity, price, approval_status")
+        .range(offset, offset + PAGE_SIZE - 1);
+
+      if (error) {
+        return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+      }
+      if (!data || data.length === 0) break;
+      allDbProducts.push(...data);
+      if (data.length < PAGE_SIZE) break;
     }
 
     const byCode = new Map<string, (typeof allDbProducts)[number]>();
-    for (const p of allDbProducts || []) {
+    for (const p of allDbProducts) {
       if (p.sku) byCode.set(String(p.sku).trim().toUpperCase(), p);
       if (p.barcode) byCode.set(String(p.barcode).trim().toUpperCase(), p);
     }
@@ -209,6 +227,7 @@ export async function POST(req: Request) {
             in_stock: true,
             supplier_name: supplierName,
             invoice_ref: invoiceNumber,
+            updated_at: new Date().toISOString(),
             ...(unitCost > 0 ? { supplier_cost: unitCost } : {}),
           })
           .eq("id", prod.id);
@@ -305,6 +324,8 @@ export async function POST(req: Request) {
         errorsCount: errors.length,
       },
     });
+
+    revalidatePath("/", "layout");
 
     return NextResponse.json({
       ok: true,

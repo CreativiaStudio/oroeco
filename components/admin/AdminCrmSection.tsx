@@ -383,23 +383,23 @@ function mergeApiContacts(current: Contact[], payload: unknown): Contact[] {
   }
 
   for (const sale of asRecords(root.sales)) {
-    const amount = toNumber(sale.total ?? sale.amount);
+    const amount = toNumber(sale.total_amount ?? sale.total ?? sale.amount);
     push({
       id: `api-s-${text(sale.id, String(merged.length + 1))}`,
-      firstName: text(sale.customer_name, 'Cliente'),
+      firstName: text(sale.customer_name ?? sale.operator_name, 'Cliente'),
       lastName: '',
       phone: text(sale.customer_phone),
       email: text(sale.customer_email),
-      channel: 'instore',
-      interest: text(sale.product_name, text(sale.item, 'Acquisto registrato al banco cassa')),
+      channel: sale.payment_method === 'online' ? 'online' : 'instore',
+      interest: text(sale.product_name, text(sale.item, text(sale.sale_number, 'Acquisto registrato al banco cassa'))),
       amount,
       purchases: [
         {
           id: `api-sp-${text(sale.id, String(merged.length + 1))}`,
-          item: text(sale.product_name, text(sale.item, 'Acquisto registrato')),
+          item: text(sale.product_name, text(sale.item, text(sale.sale_number, 'Acquisto registrato'))),
           amount,
           date: text(sale.created_at, new Date().toISOString()),
-          channel: 'instore',
+          channel: sale.payment_method === 'online' ? 'online' : 'instore',
         },
       ],
       appointments: [],
@@ -416,7 +416,7 @@ function mergeApiContacts(current: Contact[], payload: unknown): Contact[] {
       email: text(cart.customer_email, text(cart.email)),
       channel: 'online',
       interest: text(cart.product_name, text(cart.item, 'Carrello e-commerce da recuperare')),
-      amount: toNumber(cart.total ?? cart.value),
+      amount: toNumber(cart.subtotal ?? cart.total ?? cart.value),
       purchases: [],
       appointments: [],
       createdAt: text(cart.created_at, new Date().toISOString()),
@@ -568,10 +568,11 @@ export function AdminCrmSection() {
     setClientForm(EMPTY_CLIENT);
     setClientOpen(false);
     setSaving(false);
-    setNotice(`Cliente ${contact.firstName} ${contact.lastName} registrato nell orbita gioielleria.`);
 
-    await postCrm({
+    const synced = await postCrm({
       action: 'create_customer',
+      first_name: contact.firstName,
+      last_name: contact.lastName,
       firstName: contact.firstName,
       lastName: contact.lastName,
       phone: contact.phone,
@@ -582,6 +583,11 @@ export function AdminCrmSection() {
       ringSize: contact.ringSize ?? '',
       notes: contact.notes ?? '',
     });
+    setNotice(
+      synced
+        ? `Cliente ${contact.firstName} ${contact.lastName} salvato su Supabase e nel CRM.`
+        : `Cliente ${contact.firstName} ${contact.lastName} salvato in locale (errore sincronizzazione Supabase).`,
+    );
   };
 
   const handleSaveAppointment = async () => {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Filter, RotateCcw, Search, SlidersHorizontal, Sparkles, Watch, Gem, X } from "lucide-react";
+import { Filter, RotateCcw, Search, SlidersHorizontal, X } from "lucide-react";
 import { ProductCard } from "@/components/product/ProductCard";
 import { cn } from "@/lib/utils";
 import type { Product } from "@/types/product";
@@ -29,6 +29,119 @@ interface CategoryExplorerProps {
   initialFilter?: string;
 }
 
+const MOVEMENT_OPTIONS = [
+  { value: "automatico", label: "Meccanico / Automatico" },
+  { value: "crono", label: "Cronografo" },
+  { value: "quarzo", label: "Quarzo / Precisionist 262 kHz" },
+];
+
+const STONE_OPTIONS = [
+  { value: "diamante", label: "Diamanti Naturali" },
+  { value: "gemme_colore", label: "Zaffiri, Rubini o Smeraldi" },
+  { value: "perla", label: "Perle Coltivate" },
+  { value: "topazio_zirconi", label: "Topazio, Ametista & Zirconi" },
+];
+
+const PRICE_OPTIONS = [
+  { value: "under50", label: "Meno di 50 €" },
+  { value: "50_150", label: "50 € – 150 €" },
+  { value: "150_500", label: "150 € – 500 €" },
+  { value: "over500", label: "Oltre 500 € (Alta Gamma)" },
+];
+
+function getRawMaterialText(p: Product): string {
+  const attrs = p.attributes as Record<string, unknown> | undefined;
+  return String(
+    attrs?.caseMaterial ||
+      attrs?.["Materiale cassa"] ||
+      attrs?.metal ||
+      attrs?.material ||
+      attrs?.Materiale ||
+      "",
+  ).toLowerCase();
+}
+
+function matchesMaterial(p: Product, materialFilter: string): boolean {
+  if (materialFilter === "all") return true;
+  const rawMat = getRawMaterialText(p);
+  if (materialFilter === "oro") return rawMat.includes("oro");
+  if (materialFilter === "argento") return rawMat.includes("argento");
+  if (materialFilter === "acciaio") return rawMat.includes("acciaio");
+  if (materialFilter === "bronzo") return rawMat.includes("bronzo");
+  if (materialFilter === "titanio") return rawMat.includes("titan");
+  if (materialFilter === "pelle_silicone") {
+    return /pelle|silicone|polimero|saffiano|cuoio/.test(rawMat);
+  }
+  if (materialFilter === "porcellana_cristallo") {
+    return (
+      rawMat.includes("porcellana") ||
+      rawMat.includes("cristallo") ||
+      rawMat.includes("ceramica") ||
+      rawMat.includes("vetro")
+    );
+  }
+  if (materialFilter === "legno_vetro") {
+    return /legno|bamb|vetro|midollino/.test(rawMat);
+  }
+  return true;
+}
+
+function matchesMovement(p: Product, movementFilter: string): boolean {
+  if (movementFilter === "all") return true;
+  const attrs = p.attributes as Record<string, unknown> | undefined;
+  const mov = String(attrs?.movement || attrs?.Movimento || "").toLowerCase();
+  const name = p.name.toLowerCase();
+  if (movementFilter === "automatico") {
+    return mov.includes("automatic") || mov.includes("meccanic");
+  }
+  if (movementFilter === "crono") {
+    return mov.includes("crono") || name.includes("crono");
+  }
+  if (movementFilter === "quarzo") {
+    return mov.includes("quarz") || mov.includes("precisionist");
+  }
+  return true;
+}
+
+function matchesStone(p: Product, stoneFilter: string): boolean {
+  if (stoneFilter === "all") return true;
+  const stones = (p.attributes?.stones || []).map((s) => s.toLowerCase());
+  const hasPearl =
+    stones.some((s) => /perla|perle/i.test(s)) ||
+    Boolean((p.attributes as Record<string, unknown>)?.pearlType);
+  if (stoneFilter === "diamante") {
+    return stones.some((s) => s.includes("diamant"));
+  }
+  if (stoneFilter === "gemme_colore") {
+    return stones.some((s) => /zaffir|rubin|smerald/i.test(s));
+  }
+  if (stoneFilter === "perla") {
+    return hasPearl;
+  }
+  if (stoneFilter === "topazio_zirconi") {
+    return stones.some((s) => /topazio|ametista|zircon|labradorite/i.test(s));
+  }
+  return true;
+}
+
+function matchesGender(p: Product, genderFilter: string): boolean {
+  if (genderFilter === "all") return true;
+  const attrs = p.attributes as Record<string, unknown> | undefined;
+  const g = String(attrs?.gender || attrs?.Genere || "").trim().toLowerCase();
+  if (genderFilter === "donna") return g === "donna" || g.includes("femmin");
+  if (genderFilter === "uomo") return g === "uomo" || g.includes("masch");
+  if (genderFilter === "unisex") return g === "unisex";
+  return g === genderFilter;
+}
+
+function matchesPrice(p: Product, priceFilter: string): boolean {
+  if (priceFilter === "under50") return p.price < 50;
+  if (priceFilter === "50_150") return p.price >= 50 && p.price <= 150;
+  if (priceFilter === "150_500") return p.price > 150 && p.price <= 500;
+  if (priceFilter === "over500") return p.price > 500;
+  return true;
+}
+
 /** Griglia prodotti con filtri facet avanzati (materiale, movimento, pietre, prezzo) e ordinamento. */
 export function CategoryExplorer({
   products,
@@ -37,7 +150,29 @@ export function CategoryExplorer({
   filterLabel = "Filtra",
   initialFilter,
 }: CategoryExplorerProps) {
-  const [active, setActive] = useState<string>(initialFilter ?? "all");
+  const counts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const product of products) {
+      const key =
+        filterType === "brand" ? product.brandSlug : product.subcategory;
+      map.set(key, (map.get(key) ?? 0) + 1);
+    }
+    return map;
+  }, [products, filterType]);
+
+  // Nasconde sul frontend le opzioni primarie senza alcun prodotto
+  const nonEmptyFilters = useMemo(
+    () => filters.filter((f) => (counts.get(f.value) ?? 0) > 0),
+    [filters, counts],
+  );
+
+  const resolvedInitialFilter =
+    initialFilter &&
+    (initialFilter === "all" || (counts.get(initialFilter) ?? 0) > 0)
+      ? initialFilter
+      : "all";
+
+  const [active, setActive] = useState<string>(resolvedInitialFilter);
   const [sort, setSort] = useState<SortKey>("rilevanza");
 
   // Ricerca istantanea e disponibilità
@@ -51,15 +186,44 @@ export function CategoryExplorer({
   const [genderFilter, setGenderFilter] = useState<string>("all");
   const [priceFilter, setPriceFilter] = useState<string>("all");
 
-  const counts = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const product of products) {
-      const key =
-        filterType === "brand" ? product.brandSlug : product.subcategory;
-      map.set(key, (map.get(key) ?? 0) + 1);
+  const baseProducts = useMemo(() => {
+    if (active === "all") return products;
+    return products.filter((product) =>
+      filterType === "brand"
+        ? product.brandSlug === active
+        : product.subcategory === active,
+    );
+  }, [products, active, filterType]);
+
+  const handlePrimaryFilterChange = (nextActive: string) => {
+    setActive(nextActive);
+    const nextSubset =
+      nextActive === "all"
+        ? products
+        : products.filter((product) =>
+            filterType === "brand"
+              ? product.brandSlug === nextActive
+              : product.subcategory === nextActive,
+          );
+    if (materialFilter !== "all" && !nextSubset.some((p) => matchesMaterial(p, materialFilter))) {
+      setMaterialFilter("all");
     }
-    return map;
-  }, [products, filterType]);
+    if (movementFilter !== "all" && !nextSubset.some((p) => matchesMovement(p, movementFilter))) {
+      setMovementFilter("all");
+    }
+    if (stoneFilter !== "all" && !nextSubset.some((p) => matchesStone(p, stoneFilter))) {
+      setStoneFilter("all");
+    }
+    if (genderFilter !== "all" && !nextSubset.some((p) => matchesGender(p, genderFilter))) {
+      setGenderFilter("all");
+    }
+    if (priceFilter !== "all" && !nextSubset.some((p) => matchesPrice(p, priceFilter))) {
+      setPriceFilter("all");
+    }
+    if (onlyInStock && !nextSubset.some((p) => p.inStock && p.stockQuantity > 0)) {
+      setOnlyInStock(false);
+    }
+  };
 
   const isOnlyJewelry = useMemo(
     () => products.length > 0 && products.every((p) => p.category === "gioielli"),
@@ -81,143 +245,100 @@ export function CategoryExplorer({
   );
 
   const materialOptions = useMemo(() => {
-    if (isOnlyJewelry) {
-      return [
-        { value: "oro", label: "Oro (18 kt & 9 kt)" },
-        { value: "argento", label: "Argento 925‰" },
-        { value: "acciaio", label: "Acciaio 316L" },
-        { value: "bronzo", label: "Bronzo placcato" },
-      ];
-    }
-    if (isOnlyWatches) {
-      return [
-        { value: "acciaio", label: "Acciaio 316L" },
-        { value: "titanio", label: "Titanio" },
-        { value: "pelle_silicone", label: "Pelle / Silicone" },
-      ];
-    }
-    if (isOnlyHomeOrChristmas) {
-      return [
-        { value: "porcellana_cristallo", label: "Porcellana / Cristallo" },
-        { value: "legno_vetro", label: "Legno / Vetro" },
-      ];
-    }
-    if (isOnlyAccessories) {
-      return [
-        { value: "pelle_silicone", label: "Pelle" },
-        { value: "acciaio", label: "Acciaio 316L" },
-        { value: "argento", label: "Argento 925‰" },
-      ];
-    }
-    const allOptions = [
-      { value: "oro", label: "Oro (18 kt & 9 kt)" },
-      { value: "argento", label: "Argento 925‰" },
-      { value: "acciaio", label: "Acciaio 316L" },
-      { value: "bronzo", label: "Bronzo placcato" },
-      { value: "titanio", label: "Titanio" },
-      { value: "pelle_silicone", label: "Pelle / Silicone" },
-      { value: "porcellana_cristallo", label: "Porcellana / Cristallo" },
-      { value: "legno_vetro", label: "Legno / Vetro" },
-    ];
-    const textAll = products
-      .map((p) => {
-        const attrs = p.attributes as Record<string, unknown> | undefined;
-        return String(
-          attrs?.caseMaterial ||
-            attrs?.["Materiale cassa"] ||
-            attrs?.metal ||
-            attrs?.material ||
-            attrs?.Materiale ||
-            "",
-        ).toLowerCase();
-      })
-      .join(" ");
-    return allOptions.filter((opt) => {
-      if (opt.value === "oro") return textAll.includes("oro");
-      if (opt.value === "argento") return textAll.includes("argento");
-      if (opt.value === "acciaio") return textAll.includes("acciaio");
-      if (opt.value === "bronzo") return textAll.includes("bronzo");
-      if (opt.value === "titanio") return textAll.includes("titan");
-      if (opt.value === "pelle_silicone") {
-        return /pelle|silicone|polimero|saffiano|cuoio/.test(textAll);
-      }
-      if (opt.value === "porcellana_cristallo") {
-        return /porcellana|cristallo|ceramica/.test(textAll);
-      }
-      if (opt.value === "legno_vetro") {
-        return /legno|bamb|vetro|midollino/.test(textAll);
-      }
-      return false;
-    });
+    const candidates = isOnlyJewelry
+      ? [
+          { value: "oro", label: "Oro (18 kt & 9 kt)" },
+          { value: "argento", label: "Argento 925‰" },
+          { value: "acciaio", label: "Acciaio 316L" },
+          { value: "bronzo", label: "Bronzo placcato" },
+        ]
+      : isOnlyWatches
+        ? [
+            { value: "acciaio", label: "Acciaio 316L" },
+            { value: "titanio", label: "Titanio" },
+            { value: "pelle_silicone", label: "Pelle / Silicone" },
+          ]
+        : isOnlyHomeOrChristmas
+          ? [
+              { value: "porcellana_cristallo", label: "Porcellana / Cristallo" },
+              { value: "legno_vetro", label: "Legno / Vetro" },
+            ]
+          : isOnlyAccessories
+            ? [
+                { value: "pelle_silicone", label: "Pelle" },
+                { value: "acciaio", label: "Acciaio 316L" },
+                { value: "argento", label: "Argento 925‰" },
+              ]
+            : [
+                { value: "oro", label: "Oro (18 kt & 9 kt)" },
+                { value: "argento", label: "Argento 925‰" },
+                { value: "acciaio", label: "Acciaio 316L" },
+                { value: "bronzo", label: "Bronzo placcato" },
+                { value: "titanio", label: "Titanio" },
+                { value: "pelle_silicone", label: "Pelle / Silicone" },
+                { value: "porcellana_cristallo", label: "Porcellana / Cristallo" },
+                { value: "legno_vetro", label: "Legno / Vetro" },
+              ];
+
+    return candidates.filter((opt) =>
+      baseProducts.some((p) => matchesMaterial(p, opt.value)),
+    );
   }, [
-    products,
+    baseProducts,
     isOnlyJewelry,
     isOnlyWatches,
     isOnlyHomeOrChristmas,
     isOnlyAccessories,
   ]);
 
-  const materialFieldLabel = isOnlyJewelry
-    ? "Metallo:"
-    : isOnlyWatches
-      ? "Materiale cassa:"
-      : "Materiale:";
-
   const materialAllLabel = isOnlyJewelry
     ? "Tutti i metalli"
     : "Tutti i materiali";
 
-  // Determine which facet groups are relevant for the current product set
-  const hasMovements = useMemo(() => {
-    return products.some((p) => {
-      const attrs = p.attributes as Record<string, unknown> | undefined;
-      return Boolean(attrs?.movement || attrs?.Movimento);
-    });
-  }, [products]);
+  const movementOptions = useMemo(
+    () =>
+      MOVEMENT_OPTIONS.filter((opt) =>
+        baseProducts.some((p) => matchesMovement(p, opt.value)),
+      ),
+    [baseProducts],
+  );
+
+  const stoneOptions = useMemo(() => {
+    if (isOnlyHomeOrChristmas || isOnlyAccessories) return [];
+    return STONE_OPTIONS.filter((opt) =>
+      baseProducts.some((p) => matchesStone(p, opt.value)),
+    );
+  }, [baseProducts, isOnlyHomeOrChristmas, isOnlyAccessories]);
 
   const genderOptions = useMemo(() => {
-    const found = new Set<string>();
-    for (const p of products) {
-      const attrs = p.attributes as Record<string, unknown> | undefined;
-      const g = String(attrs?.gender || attrs?.Genere || "").trim().toLowerCase();
-      if (g === "donna" || g.includes("femmin")) found.add("donna");
-      else if (g === "uomo" || g.includes("masch")) found.add("uomo");
-      else if (g === "unisex") found.add("unisex");
-    }
     const ordered: { value: string; label: string }[] = [
       { value: "donna", label: "Donna" },
       { value: "uomo", label: "Uomo" },
       { value: "unisex", label: "Unisex" },
     ];
-    return ordered.filter((opt) => found.has(opt.value));
-  }, [products]);
+    return ordered.filter((opt) =>
+      baseProducts.some((p) => matchesGender(p, opt.value)),
+    );
+  }, [baseProducts]);
 
+  const priceOptions = useMemo(
+    () =>
+      PRICE_OPTIONS.filter((opt) =>
+        baseProducts.some((p) => matchesPrice(p, opt.value)),
+      ),
+    [baseProducts],
+  );
+
+  const inStockCount = useMemo(
+    () => baseProducts.filter((p) => p.inStock && p.stockQuantity > 0).length,
+    [baseProducts],
+  );
+
+  const hasMovements = movementOptions.length > 0;
   const hasGenderFacet = genderOptions.length >= 2;
-
-  const hasMetals = useMemo(() => {
-    return (
-      materialOptions.length > 0 &&
-      products.some((p) => {
-        const attrs = p.attributes as Record<string, unknown> | undefined;
-        return Boolean(
-          attrs?.caseMaterial ||
-            attrs?.["Materiale cassa"] ||
-            attrs?.metal ||
-            attrs?.material ||
-            attrs?.Materiale,
-        );
-      })
-    );
-  }, [products, materialOptions]);
-
-  const hasStones = useMemo(() => {
-    if (isOnlyHomeOrChristmas || isOnlyAccessories) return false;
-    return products.some(
-      (p) =>
-        (p.attributes?.stones && p.attributes.stones.length > 0) ||
-        Boolean((p.attributes as Record<string, unknown>)?.pearlType),
-    );
-  }, [products, isOnlyHomeOrChristmas, isOnlyAccessories]);
+  const hasMetals = materialOptions.length > 0;
+  const hasStones = stoneOptions.length > 0;
+  const hasPrices = priceOptions.length > 0;
 
   const hasActiveFacets =
     materialFilter !== "all" ||
@@ -240,14 +361,7 @@ export function CategoryExplorer({
 
   const visible = useMemo(() => {
     // 1. Primary filter (subcategory / brand)
-    let filtered =
-      active === "all"
-        ? products
-        : products.filter((product) =>
-            filterType === "brand"
-              ? product.brandSlug === active
-              : product.subcategory === active,
-          );
+    let filtered = baseProducts;
 
     // 1b. Free-text search (name, brand, SKU, short description, metal/material, subcategory)
     const query = searchQuery.trim().toLowerCase();
@@ -275,109 +389,27 @@ export function CategoryExplorer({
 
     // 2. Material filter
     if (materialFilter !== "all") {
-      filtered = filtered.filter((p) => {
-        const attrs = p.attributes as Record<string, unknown> | undefined;
-        const rawMat = String(
-          attrs?.caseMaterial ||
-            attrs?.["Materiale cassa"] ||
-            attrs?.metal ||
-            attrs?.material ||
-            attrs?.Materiale ||
-            "",
-        ).toLowerCase();
-        if (materialFilter === "oro") {
-          return rawMat.includes("oro");
-        }
-        if (materialFilter === "argento") {
-          return rawMat.includes("argento");
-        }
-        if (materialFilter === "acciaio") {
-          return rawMat.includes("acciaio");
-        }
-        if (materialFilter === "bronzo") {
-          return rawMat.includes("bronzo");
-        }
-        if (materialFilter === "titanio") {
-          return rawMat.includes("titan");
-        }
-        if (materialFilter === "pelle_silicone") {
-          return /pelle|silicone|polimero|saffiano|cuoio/.test(rawMat);
-        }
-        if (materialFilter === "porcellana_cristallo") {
-          return (
-            rawMat.includes("porcellana") ||
-            rawMat.includes("cristallo") ||
-            rawMat.includes("ceramica") ||
-            rawMat.includes("vetro")
-          );
-        }
-        if (materialFilter === "legno_vetro") {
-          return /legno|bamb|vetro|midollino/.test(rawMat);
-        }
-        return true;
-      });
+      filtered = filtered.filter((p) => matchesMaterial(p, materialFilter));
     }
 
     // 3. Movement filter
     if (movementFilter !== "all") {
-      filtered = filtered.filter((p) => {
-        const attrs = p.attributes as Record<string, unknown> | undefined;
-        const mov = String(attrs?.movement || attrs?.Movimento || "").toLowerCase();
-        const name = p.name.toLowerCase();
-        if (movementFilter === "automatico") {
-          return mov.includes("automatic") || mov.includes("meccanic");
-        }
-        if (movementFilter === "crono") {
-          return mov.includes("crono") || name.includes("crono");
-        }
-        if (movementFilter === "quarzo") {
-          return mov.includes("quarz") || mov.includes("precisionist");
-        }
-        return true;
-      });
+      filtered = filtered.filter((p) => matchesMovement(p, movementFilter));
     }
 
     // 3b. Gender filter
     if (genderFilter !== "all") {
-      filtered = filtered.filter((p) => {
-        const attrs = p.attributes as Record<string, unknown> | undefined;
-        const g = String(attrs?.gender || attrs?.Genere || "").trim().toLowerCase();
-        return g === genderFilter;
-      });
+      filtered = filtered.filter((p) => matchesGender(p, genderFilter));
     }
 
     // 4. Stone filter
     if (stoneFilter !== "all") {
-      filtered = filtered.filter((p) => {
-        const stones = (p.attributes?.stones || []).map((s) => s.toLowerCase());
-        const hasPearl =
-          stones.some((s) => /perla|perle/i.test(s)) ||
-          Boolean((p.attributes as Record<string, unknown>)?.pearlType);
-        if (stoneFilter === "diamante") {
-          return stones.some((s) => s.includes("diamant"));
-        }
-        if (stoneFilter === "gemme_colore") {
-          return stones.some((s) => /zaffir|rubin|smerald/i.test(s));
-        }
-        if (stoneFilter === "perla") {
-          return hasPearl;
-        }
-        if (stoneFilter === "topazio_zirconi") {
-          return stones.some((s) => /topazio|ametista|zircon|labradorite/i.test(s));
-        }
-        return true;
-      });
+      filtered = filtered.filter((p) => matchesStone(p, stoneFilter));
     }
 
     // 5. Price filter
     if (priceFilter !== "all") {
-      filtered = filtered.filter((p) => {
-        if (priceFilter === "under50") return p.price < 50;
-        if (priceFilter === "50_150") return p.price >= 50 && p.price <= 150;
-        if (priceFilter === "150_500") return p.price > 150 && p.price <= 500;
-        if (priceFilter === "over500") return p.price > 500;
-        return true;
-      });
+      filtered = filtered.filter((p) => matchesPrice(p, priceFilter));
     }
 
     // 6. Sorting
@@ -399,9 +431,7 @@ export function CategoryExplorer({
     }
     return sorted;
   }, [
-    products,
-    active,
-    filterType,
+    baseProducts,
     sort,
     materialFilter,
     movementFilter,
@@ -418,10 +448,10 @@ export function CategoryExplorer({
       <div
         className={cn(
           "flex flex-col gap-6 border-b border-line pb-6 lg:flex-row lg:items-center",
-          filters.length > 0 ? "lg:justify-between" : "lg:justify-end",
+          nonEmptyFilters.length > 0 ? "lg:justify-between" : "lg:justify-end",
         )}
       >
-        {filters.length > 0 ? (
+        {nonEmptyFilters.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
             <span className="mr-1 inline-flex items-center gap-2 text-[0.65rem] font-semibold uppercase tracking-[0.2em] text-graphite-soft">
               <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.6} />
@@ -429,7 +459,7 @@ export function CategoryExplorer({
             </span>
             <button
               type="button"
-              onClick={() => setActive("all")}
+              onClick={() => handlePrimaryFilterChange("all")}
               className={cn(
                 "rounded-full border px-4 py-2 text-xs font-medium transition-colors",
                 active === "all"
@@ -440,19 +470,18 @@ export function CategoryExplorer({
               Tutti
               <span className="ml-1.5 opacity-60">{products.length}</span>
             </button>
-            {filters.map((filter) => {
+            {nonEmptyFilters.map((filter) => {
               const count = counts.get(filter.value) ?? 0;
               return (
                 <button
                   key={filter.value}
                   type="button"
-                  onClick={() => setActive(filter.value)}
+                  onClick={() => handlePrimaryFilterChange(filter.value)}
                   className={cn(
                     "rounded-full border px-4 py-2 text-xs font-medium transition-colors",
                     active === filter.value
                       ? "border-gold bg-gold text-white"
                       : "border-line text-graphite hover:border-gold hover:text-gold",
-                    count === 0 && "opacity-40",
                   )}
                 >
                   {filter.label}
@@ -485,15 +514,15 @@ export function CategoryExplorer({
         </div>
       </div>
 
-      {/* Barra filtri secondari (Faccette contestuali per Categoria, Movimento, Pietra e Prezzo) */}
-      <div className="mt-4 flex flex-wrap items-center gap-3 border-b border-line/60 pb-4 text-xs">
-        <span className="inline-flex items-center gap-1.5 text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-graphite-soft">
+      {/* Barra filtri secondari su una sola riga desktop (faccette contestuali senza opzioni vuote) */}
+      <div className="mt-4 flex flex-wrap items-center gap-2 border-b border-line/60 pb-4 text-xs lg:flex-nowrap lg:overflow-x-auto">
+        <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-graphite-soft">
           <Filter className="h-3 w-3 text-gold" />
           Filtri rapidi:
         </span>
 
         {/* Ricerca testuale libera */}
-        <div className="relative w-full sm:w-60">
+        <div className="relative w-full shrink-0 sm:w-44 lg:w-48 xl:w-52">
           <Search
             className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-graphite-soft"
             strokeWidth={1.8}
@@ -520,139 +549,132 @@ export function CategoryExplorer({
 
         {/* Metallo / Materiale contestuale */}
         {hasMetals && (
-          <div className="flex items-center gap-1">
-            <span className="mr-1 flex items-center gap-1 text-[0.65rem] uppercase tracking-wider text-graphite-soft/80">
-              <Sparkles className="h-3 w-3 text-gold" /> {materialFieldLabel}
-            </span>
-            <select
-              value={materialFilter}
-              onChange={(e) => setMaterialFilter(e.target.value)}
-              className={cn(
-                "rounded border px-2.5 py-1 text-xs outline-none transition-colors",
-                materialFilter !== "all"
-                  ? "border-gold bg-gold/10 font-medium text-gold"
-                  : "border-line bg-white text-graphite hover:border-graphite-soft",
-              )}
-            >
-              <option value="all">{materialAllLabel}</option>
-              {materialOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          <select
+            value={materialFilter}
+            onChange={(e) => setMaterialFilter(e.target.value)}
+            aria-label={isOnlyJewelry ? "Filtra per metallo" : "Filtra per materiale"}
+            className={cn(
+              "shrink-0 rounded border px-2 py-1 text-xs outline-none transition-colors",
+              materialFilter !== "all"
+                ? "border-gold bg-gold/10 font-medium text-gold"
+                : "border-line bg-white text-graphite hover:border-graphite-soft",
+            )}
+          >
+            <option value="all">{materialAllLabel}</option>
+            {materialOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         )}
 
         {/* Movimento Orologi */}
         {hasMovements && (
-          <div className="flex items-center gap-1">
-            <span className="text-[0.65rem] uppercase tracking-wider text-graphite-soft/80 mr-1 flex items-center gap-1">
-              <Watch className="h-3 w-3 text-gold" /> Movimento:
-            </span>
-            <select
-              value={movementFilter}
-              onChange={(e) => setMovementFilter(e.target.value)}
-              className={cn(
-                "rounded border px-2.5 py-1 text-xs outline-none transition-colors",
-                movementFilter !== "all"
-                  ? "border-gold bg-gold/10 font-medium text-gold"
-                  : "border-line bg-white text-graphite hover:border-graphite-soft",
-              )}
-            >
-              <option value="all">Tutti i movimenti</option>
-              <option value="automatico">Meccanico / Automatico</option>
-              <option value="crono">Cronografo</option>
-              <option value="quarzo">Quarzo / Precisionist 262 kHz</option>
-            </select>
-          </div>
+          <select
+            value={movementFilter}
+            onChange={(e) => setMovementFilter(e.target.value)}
+            aria-label="Filtra per movimento"
+            className={cn(
+              "shrink-0 rounded border px-2 py-1 text-xs outline-none transition-colors",
+              movementFilter !== "all"
+                ? "border-gold bg-gold/10 font-medium text-gold"
+                : "border-line bg-white text-graphite hover:border-graphite-soft",
+            )}
+          >
+            <option value="all">Tutti i movimenti</option>
+            {movementOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         )}
 
         {/* Pietre Preziose */}
         {hasStones && (
-          <div className="flex items-center gap-1">
-            <span className="text-[0.65rem] uppercase tracking-wider text-graphite-soft/80 mr-1 flex items-center gap-1">
-              <Gem className="h-3 w-3 text-gold" /> Gemme:
-            </span>
-            <select
-              value={stoneFilter}
-              onChange={(e) => setStoneFilter(e.target.value)}
-              className={cn(
-                "rounded border px-2.5 py-1 text-xs outline-none transition-colors",
-                stoneFilter !== "all"
-                  ? "border-gold bg-gold/10 font-medium text-gold"
-                  : "border-line bg-white text-graphite hover:border-graphite-soft",
-              )}
-            >
-              <option value="all">Tutte le gemme</option>
-              <option value="diamante">Diamanti Naturali</option>
-              <option value="gemme_colore">Zaffiri, Rubini o Smeraldi</option>
-              <option value="perla">Perle Coltivate</option>
-              <option value="topazio_zirconi">Topazio, Ametista & Zirconi</option>
-            </select>
-          </div>
+          <select
+            value={stoneFilter}
+            onChange={(e) => setStoneFilter(e.target.value)}
+            aria-label="Filtra per gemme"
+            className={cn(
+              "shrink-0 rounded border px-2 py-1 text-xs outline-none transition-colors",
+              stoneFilter !== "all"
+                ? "border-gold bg-gold/10 font-medium text-gold"
+                : "border-line bg-white text-graphite hover:border-graphite-soft",
+            )}
+          >
+            <option value="all">Tutte le gemme</option>
+            {stoneOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         )}
 
         {/* Genere */}
         {hasGenderFacet && (
-          <div className="flex items-center gap-1">
-            <span className="mr-1 text-[0.65rem] uppercase tracking-wider text-graphite-soft/80">
-              Genere:
-            </span>
-            <select
-              value={genderFilter}
-              onChange={(e) => setGenderFilter(e.target.value)}
-              aria-label="Filtra per genere"
-              className={cn(
-                "rounded border px-2.5 py-1 text-xs outline-none transition-colors",
-                genderFilter !== "all"
-                  ? "border-gold bg-gold/10 font-medium text-gold"
-                  : "border-line bg-white text-graphite hover:border-graphite-soft",
-              )}
-            >
-              <option value="all">Tutti i generi</option>
-              {genderOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          <select
+            value={genderFilter}
+            onChange={(e) => setGenderFilter(e.target.value)}
+            aria-label="Filtra per genere"
+            className={cn(
+              "shrink-0 rounded border px-2 py-1 text-xs outline-none transition-colors",
+              genderFilter !== "all"
+                ? "border-gold bg-gold/10 font-medium text-gold"
+                : "border-line bg-white text-graphite hover:border-graphite-soft",
+            )}
+          >
+            <option value="all">Tutti i generi</option>
+            {genderOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         )}
 
         {/* Fascia Prezzo */}
-        <div className="flex items-center gap-1">
-          <span className="text-[0.65rem] uppercase tracking-wider text-graphite-soft/80 mr-1">
-            Prezzo:
-          </span>
+        {hasPrices && (
           <select
             value={priceFilter}
             onChange={(e) => setPriceFilter(e.target.value)}
+            aria-label="Filtra per fascia di prezzo"
             className={cn(
-              "rounded border px-2.5 py-1 text-xs outline-none transition-colors",
+              "shrink-0 rounded border px-2 py-1 text-xs outline-none transition-colors",
               priceFilter !== "all"
                 ? "border-gold bg-gold/10 font-medium text-gold"
                 : "border-line bg-white text-graphite hover:border-graphite-soft",
             )}
           >
             <option value="all">Tutti i prezzi</option>
-            <option value="under50">Meno di 50 €</option>
-            <option value="50_150">50 € – 150 €</option>
-            <option value="150_500">150 € – 500 €</option>
-            <option value="over500">Oltre 500 € (Alta Gamma)</option>
+            {priceOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
           </select>
-        </div>
+        )}
 
         {/* Disponibili in gioielleria */}
         <button
           type="button"
+          disabled={inStockCount === 0 && !onlyInStock}
           onClick={() => setOnlyInStock((prev) => !prev)}
           aria-pressed={onlyInStock}
+          title={
+            inStockCount === 0
+              ? "Nessun articolo attualmente disponibile in pronta consegna per questa selezione"
+              : "Mostra solo articoli disponibili in gioielleria"
+          }
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[0.7rem] font-medium transition-colors",
-            onlyInStock
-              ? "border-gold bg-gold/10 text-gold"
-              : "border-line bg-white text-graphite hover:border-graphite-soft",
+            "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[0.7rem] font-medium transition-colors",
+            inStockCount === 0 && !onlyInStock
+              ? "cursor-not-allowed border-line/60 bg-graphite/5 text-graphite-soft/50"
+              : onlyInStock
+                ? "border-gold bg-gold/10 text-gold"
+                : "border-line bg-white text-graphite hover:border-graphite-soft",
           )}
         >
           <span
@@ -661,7 +683,7 @@ export function CategoryExplorer({
               onlyInStock ? "bg-gold" : "bg-graphite-soft/50",
             )}
           />
-          Disponibili in gioielleria
+          Solo disponibili
         </button>
 
         {/* Pulsante reset rapido */}
@@ -669,10 +691,10 @@ export function CategoryExplorer({
           <button
             type="button"
             onClick={resetAllFacets}
-            className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-graphite/10 px-3 py-1 text-[0.7rem] font-medium text-graphite transition-colors hover:bg-gold hover:text-white"
+            className="ml-auto inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-graphite/10 px-2.5 py-1 text-[0.7rem] font-medium text-graphite transition-colors hover:bg-gold hover:text-white"
           >
             <RotateCcw className="h-3 w-3" />
-            Azzera filtri
+            Azzera
           </button>
         )}
       </div>

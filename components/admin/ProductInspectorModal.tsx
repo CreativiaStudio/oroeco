@@ -173,15 +173,40 @@ export function ProductInspectorModal({
   };
 
   const buildUpdatedProduct = (statusOverride?: "approved" | "rejected" | "pending_approval"): Product => {
-    const rawAttributes: Record<string, any> = {
-      ...product.attributes,
-      ...(metal ? { metal } : {}),
-      ...(carats ? { carats, caratWeight: carats } : {}),
-      ...(stones ? { stones: stones.split(",").map((s) => s.trim()) } : {}),
-      ...(weightGr ? { weightGr: parseFloat(weightGr) } : {}),
-      ...(size ? { size } : {}),
-      ...(material ? { material } : {}),
-    };
+    const rawAttributes: Record<string, any> = { ...product.attributes };
+
+    if (metal.trim()) rawAttributes.metal = metal.trim();
+    else delete rawAttributes.metal;
+
+    if (carats.trim()) {
+      rawAttributes.carats = carats.trim();
+      rawAttributes.caratWeight = carats.trim();
+    } else {
+      delete rawAttributes.carats;
+      delete rawAttributes.caratWeight;
+    }
+
+    if (stones.trim()) {
+      rawAttributes.stones = stones
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+    } else {
+      delete rawAttributes.stones;
+    }
+
+    const parsedWeight = parseFloat(weightGr.replace(",", "."));
+    if (weightGr.trim() && Number.isFinite(parsedWeight)) {
+      rawAttributes.weightGr = parsedWeight;
+    } else {
+      delete rawAttributes.weightGr;
+    }
+
+    if (size.trim()) rawAttributes.size = size.trim();
+    else delete rawAttributes.size;
+
+    if (material.trim()) rawAttributes.material = material.trim();
+    else delete rawAttributes.material;
 
     if (variants.length > 0) {
       rawAttributes.variants = variants;
@@ -193,11 +218,24 @@ export function ProductInspectorModal({
     const effectiveStock =
       normalized.totalStock !== null ? normalized.totalStock : stockQuantity;
 
+    const trimmedSubLabel = subcategoryLabel.trim();
+    const prevSubLabel = (product.subcategoryLabel || "").trim();
+    const computedSubcategory =
+      trimmedSubLabel && trimmedSubLabel !== prevSubLabel
+        ? trimmedSubLabel
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "") || product.subcategory
+        : product.subcategory;
+
     return {
       ...product,
-      name,
+      name: name.trim(),
       category,
-      subcategoryLabel,
+      subcategory: computedSubcategory,
+      subcategoryLabel: trimmedSubLabel,
       price,
       supplierCost,
       markupMultiplier,
@@ -205,15 +243,28 @@ export function ProductInspectorModal({
       inStock: effectiveStock > 0,
       shortDescription,
       description,
-      sku,
-      barcode,
+      sku: sku.trim(),
+      barcode: barcode.trim(),
       images: galleryImages.length > 0 ? galleryImages : product.images,
       attributes: normalized.attributes,
       approvalStatus: statusOverride || product.approvalStatus || "pending_approval",
     };
   };
 
+  const validateBeforeSubmit = (): string | null => {
+    if (!name.trim()) return "Il nome del prodotto è obbligatorio.";
+    if (!Number.isFinite(price) || price < 0) {
+      return "Inserisci un prezzo pubblico valido (maggiore o uguale a 0).";
+    }
+    return null;
+  };
+
   const handleSaveInternal = async () => {
+    const validationErr = validateBeforeSubmit();
+    if (validationErr) {
+      setSaveError(validationErr);
+      return;
+    }
     setSaveError(null);
     setSaveSuccess(false);
     try {
@@ -227,6 +278,11 @@ export function ProductInspectorModal({
   };
 
   const handleApproveInternal = async () => {
+    const validationErr = validateBeforeSubmit();
+    if (validationErr) {
+      setSaveError(validationErr);
+      return;
+    }
     setSaveError(null);
     setSaveSuccess(false);
     try {
@@ -238,6 +294,11 @@ export function ProductInspectorModal({
   };
 
   const handleRejectInternal = async () => {
+    const validationErr = validateBeforeSubmit();
+    if (validationErr) {
+      setSaveError(validationErr);
+      return;
+    }
     setSaveError(null);
     setSaveSuccess(false);
     try {
@@ -632,7 +693,8 @@ export function ProductInspectorModal({
                     </label>
                     <input
                       type="number"
-                      step="1"
+                      min="0"
+                      step="0.01"
                       value={price}
                       onChange={(e) => handlePriceChange(parseFloat(e.target.value) || 0)}
                       className="mt-1 w-full rounded-sm border-2 border-emerald-600 bg-white px-3 py-2 font-mono text-sm font-extrabold text-emerald-700 outline-none focus:ring-2 focus:ring-emerald-500/20"

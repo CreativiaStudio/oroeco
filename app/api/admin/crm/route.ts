@@ -29,6 +29,8 @@ type CustomerPayload = {
   vat_number: string | null;
   notes: string | null;
   customer_type: "b2c" | "b2b";
+  total_spent?: number;
+  total_sales_count?: number;
 };
 
 function getSupabaseAdmin(): AdminClient | null {
@@ -47,18 +49,33 @@ function cleanText(value: unknown): string | null {
 }
 
 function buildCustomerPayload(body: Record<string, unknown>): CustomerPayload {
-  const vatNumber = cleanText(body.vat_number);
+  const vatNumber = cleanText(body.vat_number ?? body.vatNumber);
+  const interest = cleanText(body.interest);
+  const ringSize = cleanText(body.ringSize ?? body.ring_size);
+  const rawNotes = cleanText(body.notes);
+  const combinedNotes = [
+    interest ? `Interesse: ${interest}` : null,
+    ringSize ? `Misura anello: ${ringSize}` : null,
+    rawNotes,
+  ]
+    .filter((part): part is string => Boolean(part))
+    .join(" · ");
+
+  const amountNum = Number(body.amount);
+  const hasAmount = Number.isFinite(amountNum) && amountNum > 0;
+
   return {
-    first_name: cleanText(body.first_name),
-    last_name: cleanText(body.last_name),
+    first_name: cleanText(body.first_name ?? body.firstName),
+    last_name: cleanText(body.last_name ?? body.lastName),
     email: cleanText(body.email),
     phone: cleanText(body.phone),
     city: cleanText(body.city),
     address: cleanText(body.address),
-    fiscal_code: cleanText(body.fiscal_code),
+    fiscal_code: cleanText(body.fiscal_code ?? body.fiscalCode),
     vat_number: vatNumber,
-    notes: cleanText(body.notes),
+    notes: combinedNotes || null,
     customer_type: vatNumber ? "b2b" : "b2c",
+    ...(hasAmount ? { total_spent: Number(amountNum.toFixed(2)), total_sales_count: 1 } : {}),
   };
 }
 
@@ -222,11 +239,14 @@ export async function POST(req: Request) {
   }
 
   try {
-    const { data, error } = await client
-      .from("oroeco_customers")
-      .upsert(customer, { onConflict: "id" })
-      .select("*")
-      .single();
+    const explicitId = cleanText(body.id);
+    const query = explicitId
+      ? client
+          .from("oroeco_customers")
+          .upsert({ id: explicitId, ...customer }, { onConflict: "id" })
+      : client.from("oroeco_customers").insert(customer);
+
+    const { data, error } = await query.select("*").single();
 
     if (error) throw error;
 
@@ -235,8 +255,9 @@ export async function POST(req: Request) {
       customer: data ?? customer,
       saved: "cloud",
     });
-  } catch (error) {
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error || "Errore salvataggio CRM");
     console.error("[API Admin CRM POST] Salvataggio cliente fallito:", error);
-    return NextResponse.json({ ok: true, customer, saved: "local" });
+    return NextResponse.json({ ok: false, error: msg }, { status: 500 });
   }
 }
