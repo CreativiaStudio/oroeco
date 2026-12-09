@@ -129,7 +129,7 @@ const SECTIONS: SectionDef[] = [
   },
   {
     id: "crm",
-    label: "CRM Clienti & Orbita",
+    label: "CRM Clienti",
     caption: "Acquisti, banco e appuntamenti",
     icon: Users,
   },
@@ -536,6 +536,8 @@ export function AdminDashboard() {
 
   const kpi = useMemo(() => {
     let totalValue = 0;
+    let onlineValue = 0;
+    let offlineValue = 0;
     let totalPieces = 0;
     let outOfStock = 0;
     let lowStock = 0;
@@ -546,12 +548,18 @@ export function AdminDashboard() {
         : liveStocks && typeof liveStocks[product.id] === "number"
           ? liveStocks[product.id]
           : product.stockQuantity;
-      totalValue += product.price * quantity;
+      const lineValue = product.price * quantity;
+      totalValue += lineValue;
+      if (product.approvalStatus === "approved") {
+        onlineValue += lineValue;
+      } else {
+        offlineValue += lineValue;
+      }
       totalPieces += quantity;
       if (quantity <= 0) outOfStock += 1;
       else if (quantity === 1) lowStock += 1;
     }
-    return { totalValue, totalPieces, outOfStock, lowStock };
+    return { totalValue, onlineValue, offlineValue, totalPieces, outOfStock, lowStock };
   }, [allProducts, dbProducts.length, liveStocks]);
 
   const todayMovements = useMemo(() => {
@@ -1343,11 +1351,11 @@ export function AdminDashboard() {
               <div className="space-y-6">
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                   <KpiCard
-                    label="Valore Magazzino (Listino Vendita)"
+                    label="Valore Magazzino Totale (Online + Offline)"
                     value={formatPrice(kpi.totalValue)}
-                    hint="Prezzo di vendita al pubblico (IVA inclusa) × giacenza reale"
+                    hint={`Listino vendita × giacenza reale · Online ${formatPrice(kpi.onlineValue)} + Offline ${formatPrice(kpi.offlineValue)}`}
                     icon={Coins}
-                    trend={`${onlineCount} online · ${cassaOnlyCount} Solo Cassa`}
+                    trend={`${onlineCount} online · ${cassaOnlyCount} offline (Solo Cassa)`}
                   />
                   <KpiCard
                     label="Pezzi Totali in Stock"
@@ -2304,7 +2312,7 @@ export function AdminDashboard() {
             )}
 
             {/* ============================================================
-                SEZIONE 6 — CRM CLIENTI & ORBITA
+                SEZIONE 6 — CRM CLIENTI
                 ============================================================ */}
             {activeSection === "crm" && <AdminCrmSection />}
 

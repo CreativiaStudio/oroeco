@@ -553,7 +553,7 @@ export function AdminCrmSection() {
             <Sparkles className="h-4 w-4" aria-hidden="true" />
             Area Riservata
           </p>
-          <h2 className="mt-1 font-serif text-2xl text-[#020202]">Orbita Clienti Gioielleria</h2>
+          <h2 className="mt-1 font-serif text-2xl text-[#020202]">CRM Clienti Gioielleria</h2>
           <p className="mt-1 max-w-2xl text-sm text-[#4E423E]">
             San Marzano sul Sarno — banco cassa RT, acquisti e-commerce, appuntamenti in gioielleria, WhatsApp e
             laboratorio orafo.
@@ -593,7 +593,7 @@ export function AdminCrmSection() {
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {[
-          { label: 'Persone nell Orbita Gioielleria', value: String(kpis.total), icon: Users },
+          { label: 'Clienti nel CRM Gioielleria', value: String(kpis.total), icon: Users },
           { label: 'Clienti Attivi (Banco + Online)', value: String(kpis.active), icon: ShoppingBag },
           { label: 'Appuntamenti in Gioielleria', value: String(kpis.appointments), icon: Calendar },
           { label: 'Valore Storico Clienti (LTV)', value: formatPrice(kpis.ltv), icon: Award },
@@ -697,7 +697,7 @@ export function AdminCrmSection() {
         <div className="flex items-center justify-between gap-3 border-b border-[#DEDEDE] px-4 py-3">
           <p className="flex items-center gap-2 text-sm text-[#020202]">
             <Store className="h-4 w-4 text-[#9A7D43]" aria-hidden="true" />
-            Orbita Clienti
+            Anagrafica Clienti
           </p>
           <span className="text-xs text-[#4E423E]">
             {loading ? 'Sincronizzazione archivio…' : `${filtered.length} contatti`}
@@ -789,7 +789,7 @@ export function AdminCrmSection() {
               {filtered.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-10 text-center text-sm text-[#4E423E]">
-                    Nessun contatto nell orbita per questo filtro.
+                    Nessun contatto nel CRM per questo filtro.
                   </td>
                 </tr>
               ) : null}
