@@ -21,6 +21,7 @@ import {
   STORE_CONTACT,
 } from "@/lib/brandPolicy";
 import { cn, formatPrice } from "@/lib/utils";
+import { getCartItemKey } from "@/lib/variants";
 import {
   FREE_SHIPPING_THRESHOLD,
   SHIPPING_COST,
@@ -79,8 +80,8 @@ export function CheckoutForm() {
     [
       "Buongiorno ORO&CO, desidero concludere il mio ordine con assistenza in gioielleria:",
       ...items.map(
-        ({ product, quantity }) =>
-          `• ${product.name} × ${quantity} — ${formatPrice(product.price * quantity)}`,
+        ({ product, quantity, variantLabel }) =>
+          `• ${product.name}${variantLabel ? ` (Modello: ${variantLabel})` : ""} × ${quantity} — ${formatPrice(product.price * quantity)}`,
       ),
       `Modalità: ${effectiveDeliveryMethod === "pickup" ? "Ritiro in gioielleria (San Marzano sul Sarno)" : "Spedizione assicurata"}`,
       `Totale: ${formatPrice(finalTotal)}`,
@@ -100,9 +101,10 @@ export function CheckoutForm() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          items: items.map(({ product, quantity }) => ({
+          items: items.map(({ product, quantity, variantId }) => ({
             id: product.id,
             sku: product.sku,
+            ...(variantId ? { variantId } : {}),
             quantity,
           })),
           deliveryMethod: effectiveDeliveryMethod,
@@ -531,12 +533,13 @@ export function CheckoutForm() {
           </h2>
 
           <ul className="mt-4 divide-y divide-[#DEDEDE]">
-            {items.map(({ product, quantity }) => (
-              <li key={product.id} className="flex items-center gap-3.5 py-3.5">
+            {items.map(({ product, quantity, variantId, variantLabel, variantImage }) => (
+              <li key={getCartItemKey(product.id, variantId)} className="flex items-center gap-3.5 py-3.5">
                 <SmartImage
-                  src={product.images[0]}
-                  alt={product.name}
+                  src={variantImage || product.images[0]}
+                  alt={variantLabel ? `${product.name} — ${variantLabel}` : product.name}
                   className="h-16 w-16 shrink-0 rounded-sm border border-[#DEDEDE] bg-white"
+                  imageClassName="object-contain"
                   sizes="64px"
                   fallbackLabel={product.name}
                 />
@@ -545,6 +548,11 @@ export function CheckoutForm() {
                     {product.brand}
                   </p>
                   <p className="line-clamp-2 text-sm font-medium text-ink">{product.name}</p>
+                  {variantLabel ? (
+                    <p className="mt-0.5 text-xs font-medium text-[#8a795d]">
+                      Modello: {variantLabel}
+                    </p>
+                  ) : null}
                   <p className="mt-0.5 text-xs text-graphite">Qtà: {quantity}</p>
                 </div>
                 <span className="shrink-0 text-sm font-semibold text-ink">

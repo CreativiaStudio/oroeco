@@ -33,7 +33,12 @@ import {
 import { SmartImage } from "@/components/ui/SmartImage";
 import { MediaLibrary } from "@/components/admin/MediaLibrary";
 import { cn, formatPrice } from "@/lib/utils";
-import type { Product, ProductCategory } from "@/types/product";
+import {
+  getProductVariants,
+  normalizeAttributesWithVariants,
+  sumVariantStock,
+} from "@/lib/variants";
+import type { Product, ProductCategory, ProductVariant } from "@/types/product";
 
 interface ProductInspectorModalProps {
   product: Product | null;
@@ -85,6 +90,7 @@ export function ProductInspectorModal({
   const [weightGr, setWeightGr] = useState("");
   const [size, setSize] = useState("");
   const [material, setMaterial] = useState("");
+  const [variants, setVariants] = useState<ProductVariant[]>([]);
 
   const [copiedBarcode, setCopiedBarcode] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -117,6 +123,7 @@ export function ProductInspectorModal({
       setWeightGr(attrs.weightGr ? String(attrs.weightGr) : "");
       setSize(attrs.size || "");
       setMaterial(attrs.material || "");
+      setVariants(getProductVariants(product));
       setSaveSuccess(false);
       setSaveError(null);
     }
@@ -166,7 +173,7 @@ export function ProductInspectorModal({
   };
 
   const buildUpdatedProduct = (statusOverride?: "approved" | "rejected" | "pending_approval"): Product => {
-    const updatedAttributes = {
+    const rawAttributes: Record<string, any> = {
       ...product.attributes,
       ...(metal ? { metal } : {}),
       ...(carats ? { carats, caratWeight: carats } : {}),
@@ -176,6 +183,16 @@ export function ProductInspectorModal({
       ...(material ? { material } : {}),
     };
 
+    if (variants.length > 0) {
+      rawAttributes.variants = variants;
+    } else {
+      delete rawAttributes.variants;
+    }
+
+    const normalized = normalizeAttributesWithVariants(rawAttributes);
+    const effectiveStock =
+      normalized.totalStock !== null ? normalized.totalStock : stockQuantity;
+
     return {
       ...product,
       name,
@@ -184,13 +201,14 @@ export function ProductInspectorModal({
       price,
       supplierCost,
       markupMultiplier,
-      stockQuantity,
+      stockQuantity: effectiveStock,
+      inStock: effectiveStock > 0,
       shortDescription,
       description,
       sku,
       barcode,
       images: galleryImages.length > 0 ? galleryImages : product.images,
-      attributes: updatedAttributes,
+      attributes: normalized.attributes,
       approvalStatus: statusOverride || product.approvalStatus || "pending_approval",
     };
   };
@@ -712,19 +730,194 @@ export function ProductInspectorModal({
                 </div>
               </div>
 
+              {/* Varianti & Giacenze per Modello */}
+              <div className="rounded-md border border-[#E5E0D5] bg-white p-4">
+                <div className="flex items-center justify-between border-b border-[#E5E0D5] pb-2">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-ink">
+                    <Package className="h-4 w-4 text-[#C5A059]" />
+                    <span>Varianti &amp; Giacenze per Modello</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextIdx = variants.length + 1;
+                      setVariants((prev) => [
+                        ...prev,
+                        {
+                          id: `modello-${nextIdx}-${Date.now().toString(36).slice(-3)}`,
+                          label: `Modello ${nextIdx}`,
+                          image: galleryImages[0] || product.images[0] || "",
+                          stock: 0,
+                        },
+                      ]);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-sm border border-[#C5A059] bg-[#FDFBF7] px-2.5 py-1 text-[0.65rem] font-bold text-ink transition-colors hover:bg-[#C5A059] hover:text-white"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Aggiungi Variante
+                  </button>
+                </div>
+
+                {variants.length > 0 ? (
+                  <div className="mt-3 space-y-2.5">
+                    {variants.map((variant, vIdx) => (
+                      <div
+                        key={variant.id || vIdx}
+                        className="flex flex-wrap items-center gap-2.5 rounded-sm border border-[#E5E0D5] bg-[#FAF8F5] p-2.5 text-xs"
+                      >
+                        <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded border border-[#E5E0D5] bg-white">
+                          <SmartImage
+                            src={variant.image || galleryImages[0] || product.images[0]}
+                            alt={variant.label}
+                            className="h-full w-full bg-white"
+                            imageClassName="object-contain"
+                            sizes="48px"
+                            fallbackLabel={variant.label}
+                          />
+                        </div>
+
+                        <div className="min-w-[160px] flex-1 space-y-1">
+                          <input
+                            type="text"
+                            value={variant.label}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setVariants((prev) =>
+                                prev.map((item, idx) =>
+                                  idx === vIdx ? { ...item, label: val } : item,
+                                ),
+                              );
+                            }}
+                            placeholder="Nome modello / variante"
+                            className="w-full rounded-sm border border-[#E5E0D5] bg-white px-2 py-1 text-xs font-semibold text-ink outline-none focus:border-[#C5A059]"
+                          />
+                          <input
+                            type="text"
+                            value={variant.barcode || ""}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setVariants((prev) =>
+                                prev.map((item, idx) =>
+                                  idx === vIdx
+                                    ? { ...item, barcode: val.trim() ? val : undefined }
+                                    : item,
+                                ),
+                              );
+                            }}
+                            placeholder="Barcode dedicato (opzionale · usa barcode prodotto)"
+                            className="w-full rounded-sm border border-[#E5E0D5] bg-white px-2 py-0.5 font-mono text-[0.65rem] text-graphite outline-none focus:border-[#C5A059]"
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVariants((prev) =>
+                                prev.map((item, idx) =>
+                                  idx === vIdx
+                                    ? { ...item, stock: Math.max(0, item.stock - 1) }
+                                    : item,
+                                ),
+                              )
+                            }
+                            className="grid h-7 w-7 place-items-center rounded-sm border border-[#E5E0D5] bg-white font-bold text-graphite hover:text-red-600"
+                            title="Diminuisci giacenza variante"
+                          >
+                            -
+                          </button>
+                          <input
+                            type="number"
+                            min="0"
+                            value={variant.stock}
+                            onChange={(e) => {
+                              const nextQty = Math.max(0, parseInt(e.target.value, 10) || 0);
+                              setVariants((prev) =>
+                                prev.map((item, idx) =>
+                                  idx === vIdx ? { ...item, stock: nextQty } : item,
+                                ),
+                              );
+                            }}
+                            aria-label={`Giacenza ${variant.label}`}
+                            className="w-14 rounded-sm border border-[#E5E0D5] bg-white py-1 text-center font-mono text-xs font-bold text-ink outline-none focus:border-[#C5A059]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVariants((prev) =>
+                                prev.map((item, idx) =>
+                                  idx === vIdx ? { ...item, stock: item.stock + 1 } : item,
+                                ),
+                              )
+                            }
+                            className="grid h-7 w-7 place-items-center rounded-sm border border-emerald-200 bg-emerald-50 font-bold text-emerald-700 hover:bg-emerald-100"
+                            title="Aumenta giacenza variante"
+                          >
+                            +
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (
+                              variants.length === 1 &&
+                              !window.confirm(
+                                "Rimuovere l'ultima variante e tornare a prodotto singolo?",
+                              )
+                            ) {
+                              return;
+                            }
+                            setVariants((prev) => prev.filter((_, idx) => idx !== vIdx));
+                          }}
+                          className="rounded-sm p-1.5 text-graphite-soft transition-colors hover:bg-red-50 hover:text-red-600"
+                          title="Rimuovi variante"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-[0.7rem] text-graphite-soft">
+                    Nessuna variante configurata: questo articolo usa la giacenza unica qui sotto.
+                  </p>
+                )}
+              </div>
+
               {/* Giacenza di Magazzino */}
               <div className="flex items-center justify-between rounded-md border border-[#E5E0D5] bg-[#F8F7F4] p-3 text-xs">
-                <div className="flex items-center gap-2">
-                  <Package className="h-4 w-4 text-graphite" />
-                  <span className="font-bold text-ink">Giacenza Iniziale Gioielleria:</span>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Package className="h-4 w-4 text-graphite" />
+                    <span className="font-bold text-ink">
+                      {variants.length > 0
+                        ? "Giacenza Totale Gioielleria:"
+                        : "Giacenza Iniziale Gioielleria:"}
+                    </span>
+                  </div>
+                  {variants.length > 0 && (
+                    <span className="mt-0.5 block pl-6 text-[0.65rem] text-graphite-soft">
+                      Totale calcolato automaticamente dalla somma delle varianti
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   <input
                     type="number"
                     min="0"
-                    value={stockQuantity}
-                    onChange={(e) => setStockQuantity(parseInt(e.target.value, 10) || 0)}
-                    className="w-20 rounded-sm border border-[#E5E0D5] bg-white px-2.5 py-1 text-center font-mono font-bold text-ink outline-none focus:border-[#C5A059]"
+                    readOnly={variants.length > 0}
+                    value={variants.length > 0 ? sumVariantStock(variants) : stockQuantity}
+                    onChange={(e) => {
+                      if (variants.length > 0) return;
+                      setStockQuantity(parseInt(e.target.value, 10) || 0);
+                    }}
+                    className={cn(
+                      "w-20 rounded-sm border border-[#E5E0D5] px-2.5 py-1 text-center font-mono font-bold text-ink outline-none",
+                      variants.length > 0
+                        ? "bg-[#EFECE5] text-graphite cursor-not-allowed"
+                        : "bg-white focus:border-[#C5A059]",
+                    )}
                   />
                   <span className="text-graphite-soft font-mono">pezzi</span>
                 </div>

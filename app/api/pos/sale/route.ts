@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { getAdminSessionFromRequest } from "@/lib/adminAuth";
 import { recordPosSaleDb } from "@/lib/db";
@@ -13,6 +14,7 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
     const result = await recordPosSaleDb(body);
+    revalidatePath("/", "layout");
     return NextResponse.json({ success: true, result });
   } catch (error: any) {
     console.error("API /api/pos/sale error:", error);

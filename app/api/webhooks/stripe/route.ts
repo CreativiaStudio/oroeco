@@ -1,8 +1,10 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { recordPosSaleDb } from "@/lib/db";
 import { getStripeClient } from "@/lib/stripe";
 import { getServiceSupabase } from "@/lib/supabase";
+import { getLineDisplayName, getProductVariants } from "@/lib/variants";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -66,7 +68,7 @@ export async function POST(req: Request) {
 
     const custMeta = safeJsonParse<Record<string, string>>(session.metadata?.customer, {});
     const invMeta = safeJsonParse<Record<string, string | number>>(session.metadata?.invoice, {});
-    const cartMeta = safeJsonParse<Array<{ s: string; q: number }>>(session.metadata?.cart, []);
+    const cartMeta = safeJsonParse<Array<{ s: string; q: number; v?: string }>>(session.metadata?.cart, []);
 
     const customerEmail = (
       custMeta.em ||
@@ -145,21 +147,25 @@ export async function POST(req: Request) {
     }
 
     // Resolve authoritative product rows for atomic inventory depletion via RPC
-    const skus = cartMeta.map((c) => c.s).filter(Boolean);
+    const skus = [...new Set(cartMeta.map((c) => c.s).filter(Boolean))];
     const { data: dbProds } = skus.length
-      ? await sb.from("oroeco_products").select("sku,barcode,name,brand_name,price").in("sku", skus)
+      ? await sb.from("oroeco_products").select("sku,barcode,name,brand_name,price,attributes").in("sku", skus)
       : { data: [] };
 
     const prodMap = new Map((dbProds || []).map((p) => [String(p.sku), p]));
     const saleItems = cartMeta.map((entry) => {
       const p = prodMap.get(entry.s);
+      const variants = p ? getProductVariants(p) : [];
+      const variant = entry.v ? variants.find((v) => v.id === entry.v) : undefined;
       return {
-        barcode: p?.barcode || entry.s,
+        barcode: variant?.barcode || p?.barcode || entry.s,
         sku: entry.s,
-        name: p?.name || `Articolo ${entry.s}`,
+        name: getLineDisplayName(p?.name || `Articolo ${entry.s}`, variant?.label),
         brand: p?.brand_name || "ORO&CO",
         price: Number(p?.price || 0),
         quantity: Math.max(1, Number(entry.q || 1)),
+        ...(entry.v ? { variantId: entry.v } : {}),
+        ...(variant?.label ? { variantLabel: variant.label } : {}),
       };
     });
 
@@ -187,6 +193,7 @@ export async function POST(req: Request) {
       sdiIdentifier: session.id,
     });
 
+    revalidatePath("/", "layout");
     return NextResponse.json({ received: true, saleNumber, result });
   } catch (err) {
     console.error("[Stripe Webhook] Errore registrazione vendita:", err);

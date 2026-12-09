@@ -60,6 +60,7 @@ import { AdminBillingConnectionSection } from "@/components/admin/AdminBillingCo
 import { MediaLibrary } from "@/components/admin/MediaLibrary";
 import { findProductByCode, getAllBrands, getAllProducts } from "@/lib/catalog";
 import { cn, formatPrice } from "@/lib/utils";
+import { getProductVariants, hasProductVariants } from "@/lib/variants";
 import { useInventoryStore } from "@/store/useInventoryStore";
 import type {
   CassaOperator,
@@ -976,6 +977,13 @@ export function AdminDashboard() {
 
   const handleAdjustStock = async (product: Product, delta: number) => {
     if (stockUpdatingIds.includes(product.id)) return;
+    if (hasProductVariants(product)) {
+      setInspectingProduct(product);
+      showInventoryNotice(
+        `Questo articolo ha più varianti: imposta le quantità per singolo modello nella scheda aperta.`,
+      );
+      return;
+    }
     const currentQty = stockFor(product);
     if (delta < 0 && currentQty <= 0) {
       showInventoryNotice(
@@ -1711,6 +1719,11 @@ export function AdminDashboard() {
                                       <span className="block truncate font-medium text-ink" title={product.name}>
                                         {product.name}
                                       </span>
+                                      {hasProductVariants(product) && (
+                                        <span className="mt-0.5 inline-flex items-center rounded-sm bg-[#F7F3EC] border border-[#E5E0D5] px-1.5 py-0.5 text-[0.58rem] font-bold uppercase tracking-wider text-[#8a795d]">
+                                          {getProductVariants(product).length} varianti
+                                        </span>
+                                      )}
                                     </div>
                                   </div>
                                 </td>

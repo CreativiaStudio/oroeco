@@ -27,19 +27,41 @@ import { WarrantyModal } from "@/components/product/WarrantyModal";
 import { RingSizeGuideModal } from "@/components/product/RingSizeGuideModal";
 import { StickyAddToCartBar } from "@/components/product/StickyAddToCartBar";
 import { trackAddToCart, trackViewItem } from "@/lib/analytics";
-import type { Product } from "@/types/product";
+import { getDefaultSelectedVariant, getProductVariants } from "@/lib/variants";
+import type { Product, ProductVariant } from "@/types/product";
 
 interface ProductDetailProps {
   product: Product;
 }
 
-/** Vista di dettaglio prodotto con galleria, attributi, calcolo rate, garanzia e carrello. */
+/** Vista di dettaglio prodotto con galleria, selettore varianti, attributi, calcolo rate, garanzia e carrello. */
 export function ProductDetail({ product }: ProductDetailProps) {
+  const variants = getProductVariants(product);
+  const hasVariants = variants.length > 0;
+  const variantGroupLabel = product.attributes?.variantGroupLabel || "Modello";
+
+  const [selectedVariantId, setSelectedVariantId] = useState<string | undefined>(
+    () => getDefaultSelectedVariant(product)?.id,
+  );
+  const [variantImageOverride, setVariantImageOverride] = useState<string | null>(null);
   const [activeImage, setActiveImage] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [justAdded, setJustAdded] = useState(false);
   const [showWarranty, setShowWarranty] = useState(false);
   const [showRingGuide, setShowRingGuide] = useState(false);
+
+  const selectedVariant: ProductVariant | undefined = hasVariants
+    ? variants.find((v) => v.id === selectedVariantId) ?? variants[0]
+    : undefined;
+
+  const availableStock = hasVariants
+    ? (selectedVariant?.stock ?? 0)
+    : product.inStock
+      ? product.stockQuantity
+      : 0;
+  const canBuy = hasVariants
+    ? Boolean(selectedVariant && selectedVariant.stock > 0)
+    : product.inStock && product.stockQuantity > 0;
 
   const addItem = useCartStore((state) => state.addItem);
   const toggleWishlist = useWishlistStore((state) => state.toggle);
@@ -49,17 +71,52 @@ export function ProductDetail({ product }: ProductDetailProps) {
 
   const attributes = buildAttributes(product);
 
-  // Traccia visualizzazione prodotto (GA4 + Meta CAPI)
+  // Sincronizza variante preselezionata al cambio prodotto e traccia view_item
   useEffect(() => {
+    const def = getDefaultSelectedVariant(product);
+    setSelectedVariantId(def?.id);
+    if (def?.image) {
+      const idx = product.images.indexOf(def.image);
+      if (idx >= 0) {
+        setActiveImage(idx);
+        setVariantImageOverride(null);
+      } else {
+        setVariantImageOverride(def.image);
+      }
+    } else {
+      setActiveImage(0);
+      setVariantImageOverride(null);
+    }
+    setQuantity(1);
     trackViewItem(product);
   }, [product]);
 
+  const handleSelectVariant = (variant: ProductVariant) => {
+    setSelectedVariantId(variant.id);
+    setQuantity(1);
+    if (variant.image) {
+      const idx = product.images.indexOf(variant.image);
+      if (idx >= 0) {
+        setActiveImage(idx);
+        setVariantImageOverride(null);
+      } else {
+        setVariantImageOverride(variant.image);
+      }
+    } else {
+      setVariantImageOverride(null);
+    }
+  };
+
   const handleAdd = () => {
-    addItem(product, quantity);
+    if (!canBuy) return;
+    if (hasVariants && (!selectedVariant || selectedVariant.stock <= 0)) return;
+    addItem(product, quantity, selectedVariant);
     trackAddToCart(product, quantity);
     setJustAdded(true);
     window.setTimeout(() => setJustAdded(false), 1800);
   };
+
+  const heroImageSrc = variantImageOverride || product.images[activeImage] || product.images[0];
 
   const isRing =
     product.category === "gioielli" &&
@@ -76,8 +133,8 @@ export function ProductDetail({ product }: ProductDetailProps) {
         <div className="flex flex-col gap-4 lg:sticky lg:top-28 lg:self-start">
           <div className="relative overflow-hidden rounded-sm border border-line bg-white">
             <SmartImage
-              src={product.images[activeImage]}
-              alt={product.name}
+              src={heroImageSrc}
+              alt={selectedVariant ? `${product.name} — ${selectedVariant.label}` : product.name}
               className="aspect-square w-full bg-white"
               imageClassName="object-contain"
               sizes="(max-width: 1024px) 100vw, 50vw"
@@ -92,11 +149,14 @@ export function ProductDetail({ product }: ProductDetailProps) {
                 <button
                   key={`${image}-${index}`}
                   type="button"
-                  onClick={() => setActiveImage(index)}
+                  onClick={() => {
+                    setVariantImageOverride(null);
+                    setActiveImage(index);
+                  }}
                   aria-label={`Immagine ${index + 1}`}
                   className={cn(
                     "relative flex-shrink-0 overflow-hidden rounded-sm border bg-white transition-all duration-200",
-                    activeImage === index
+                    !variantImageOverride && activeImage === index
                       ? "border-gold shadow-sm ring-1 ring-gold"
                       : "border-line opacity-70 hover:border-gold hover:opacity-100",
                   )}
@@ -159,7 +219,78 @@ export function ProductDetail({ product }: ProductDetailProps) {
             </span>
           </div>
 
+          {hasVariants ? (
+            <div className="mt-3 rounded-sm border border-[#E5E0D5] bg-[#F7F3EC] px-3.5 py-2.5 text-xs text-ink">
+              <span className="font-semibold">Prezzo riferito a 1 singolo pezzo</span>
+              <span className="text-graphite">
+                {" "}
+                · Seleziona il {variantGroupLabel.toLowerCase()} desiderato qui sotto.
+              </span>
+            </div>
+          ) : null}
+
           <InstallmentBadge price={product.price} className="mt-4" />
+
+          {/* Selettore Varianti */}
+          {hasVariants && selectedVariant ? (
+            <div className="mt-6 space-y-3 border-t border-line pt-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold uppercase tracking-[0.16em] text-ink">
+                  {variantGroupLabel}:{" "}
+                  <span className="text-gold">{selectedVariant.label}</span>
+                </span>
+                <span className="text-[0.68rem] uppercase tracking-[0.14em] text-graphite-soft">
+                  {variants.filter((v) => v.stock > 0).length} di {variants.length} disponibili
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                {variants.map((variant) => {
+                  const isSelected = variant.id === selectedVariant.id;
+                  const outOfStock = variant.stock <= 0;
+                  return (
+                    <button
+                      key={variant.id}
+                      type="button"
+                      onClick={() => handleSelectVariant(variant)}
+                      aria-pressed={isSelected}
+                      className={cn(
+                        "group/var flex items-center gap-2.5 rounded-sm border p-2 text-left transition-all",
+                        isSelected
+                          ? "border-gold bg-[#FDFBF7] ring-1 ring-gold shadow-sm"
+                          : "border-line bg-white hover:border-gold/60",
+                        outOfStock && "opacity-55",
+                      )}
+                    >
+                      <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-sm border border-line/70 bg-white">
+                        <SmartImage
+                          src={variant.image || product.images[0]}
+                          alt={variant.label}
+                          className="h-full w-full bg-white"
+                          imageClassName="object-contain"
+                          sizes="48px"
+                          fallbackLabel={variant.label}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="line-clamp-2 text-[0.72rem] font-medium leading-tight text-ink">
+                          {variant.label}
+                        </p>
+                        <p
+                          className={cn(
+                            "mt-0.5 text-[0.62rem] font-semibold uppercase tracking-[0.08em]",
+                            outOfStock ? "text-red-600" : "text-emerald-700",
+                          )}
+                        >
+                          {outOfStock ? "Esaurito" : `${variant.stock} disp.`}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
 
           <p className="mt-6 text-sm leading-relaxed text-graphite">
             {product.description}
@@ -184,13 +315,17 @@ export function ProductDetail({ product }: ProductDetailProps) {
             <span
               className={cn(
                 "inline-block h-2 w-2 rounded-full",
-                product.inStock ? "bg-green-600" : "bg-red-500",
+                canBuy ? "bg-green-600" : "bg-red-500",
               )}
             />
-            <span className={product.inStock ? "text-green-700" : "text-red-600"}>
-              {product.inStock
-                ? `Disponibile · ${product.stockQuantity} pezzi in gioielleria`
-                : "Non disponibile"}
+            <span className={canBuy ? "text-green-700" : "text-red-600"}>
+              {hasVariants
+                ? canBuy
+                  ? `Disponibile · ${availableStock} ${availableStock === 1 ? "pezzo" : "pezzi"} per questo modello`
+                  : "Modello momentaneamente esaurito"
+                : canBuy
+                  ? `Disponibile · ${product.stockQuantity} pezzi in gioielleria`
+                  : "Non disponibile"}
             </span>
           </div>
 
@@ -200,8 +335,9 @@ export function ProductDetail({ product }: ProductDetailProps) {
               <button
                 type="button"
                 onClick={() => setQuantity((value) => Math.max(1, value - 1))}
+                disabled={!canBuy || quantity <= 1}
                 aria-label="Diminuisci quantità"
-                className="grid h-full w-12 place-items-center text-graphite transition-colors hover:text-gold"
+                className="grid h-full w-12 place-items-center text-graphite transition-colors hover:text-gold disabled:opacity-40"
               >
                 <Minus className="h-4 w-4" strokeWidth={1.8} />
               </button>
@@ -210,9 +346,14 @@ export function ProductDetail({ product }: ProductDetailProps) {
               </span>
               <button
                 type="button"
-                onClick={() => setQuantity((value) => value + 1)}
+                onClick={() =>
+                  setQuantity((value) =>
+                    availableStock > 0 ? Math.min(availableStock, value + 1) : value + 1,
+                  )
+                }
+                disabled={!canBuy || (availableStock > 0 && quantity >= availableStock)}
                 aria-label="Aumenta quantità"
-                className="grid h-full w-12 place-items-center text-graphite transition-colors hover:text-gold"
+                className="grid h-full w-12 place-items-center text-graphite transition-colors hover:text-gold disabled:opacity-40"
               >
                 <Plus className="h-4 w-4" strokeWidth={1.8} />
               </button>
@@ -221,7 +362,7 @@ export function ProductDetail({ product }: ProductDetailProps) {
             <button
               type="button"
               onClick={handleAdd}
-              disabled={!product.inStock}
+              disabled={!canBuy}
               className={cn(
                 "inline-flex h-14 flex-1 items-center justify-center gap-2.5 rounded-sm text-[0.74rem] font-semibold uppercase tracking-[0.2em] text-white transition-colors",
                 justAdded
@@ -237,7 +378,7 @@ export function ProductDetail({ product }: ProductDetailProps) {
               ) : (
                 <>
                   <ShoppingBag className="h-4 w-4" strokeWidth={1.8} />
-                  Aggiungi al Carrello
+                  {canBuy ? "Aggiungi al Carrello" : "Modello Esaurito"}
                 </>
               )}
             </button>
@@ -342,6 +483,8 @@ export function ProductDetail({ product }: ProductDetailProps) {
       {/* Floating Sticky Mobile Bar */}
       <StickyAddToCartBar
         product={product}
+        selectedVariant={selectedVariant}
+        canBuy={canBuy}
         onAddToCart={handleAdd}
         justAdded={justAdded}
       />

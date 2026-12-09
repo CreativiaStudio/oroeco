@@ -1,4 +1,9 @@
 import { getServiceSupabase, supabase } from "@/lib/supabase";
+import {
+  depleteVariantStock,
+  normalizeAttributesWithVariants,
+  sumVariantStock,
+} from "@/lib/variants";
 import type { Product, Brand } from "@/types/product";
 
 /**
@@ -93,6 +98,102 @@ export async function getDbProducts(): Promise<Product[]> {
 }
 
 /**
+ * Scala le giacenze delle singole varianti su `oroeco_products.attributes.variants`
+ * aggregando più righe dello stesso prodotto nello stesso scontrino/ordine
+ * in sequenza sullo stesso array, così nessuna variante viene sovrascritta.
+ */
+export async function depleteProductVariantsDb(
+  items: Array<{
+    barcode?: string;
+    sku: string;
+    variantId?: string;
+    quantity: number;
+  }>,
+) {
+  if (!Array.isArray(items) || items.length === 0) return;
+  const serviceClient = getServiceSupabase();
+
+  const groupedByProductKey = new Map<
+    string,
+    { barcode?: string; sku: string; entries: Array<{ variantId?: string; quantity: number }> }
+  >();
+
+  for (const item of items) {
+    const qty = Math.max(0, Math.floor(Number(item?.quantity) || 0));
+    if (qty <= 0) continue;
+    const sku = String(item?.sku || "").trim();
+    const barcode = item?.barcode ? String(item.barcode).trim() : undefined;
+    const key = sku || barcode || "";
+    if (!key) continue;
+
+    const existing = groupedByProductKey.get(key) || {
+      barcode,
+      sku,
+      entries: [],
+    };
+    existing.entries.push({
+      variantId: item?.variantId ? String(item.variantId).trim() : undefined,
+      quantity: qty,
+    });
+    groupedByProductKey.set(key, existing);
+  }
+
+  for (const group of groupedByProductKey.values()) {
+    let prodRow: { id: string; attributes: Record<string, any> | null } | null = null;
+
+    if (group.sku) {
+      const { data } = await serviceClient
+        .from("oroeco_products")
+        .select("id,attributes")
+        .eq("sku", group.sku)
+        .maybeSingle();
+      if (data) prodRow = data;
+    }
+
+    if (!prodRow && group.barcode) {
+      const { data } = await serviceClient
+        .from("oroeco_products")
+        .select("id,attributes")
+        .eq("barcode", group.barcode)
+        .maybeSingle();
+      if (data) prodRow = data;
+    }
+
+    if (!prodRow) continue;
+
+    const normalized = normalizeAttributesWithVariants(prodRow.attributes);
+    if (normalized.variants.length === 0) continue;
+
+    let currentVariants = normalized.variants;
+    for (const entry of group.entries) {
+      const depleted = depleteVariantStock(currentVariants, entry.variantId, entry.quantity);
+      currentVariants = depleted.variants;
+    }
+
+    const nextTotal = sumVariantStock(currentVariants);
+    const nextAttributes = {
+      ...normalized.attributes,
+      variants: currentVariants,
+    };
+
+    const { error: updateErr } = await serviceClient
+      .from("oroeco_products")
+      .update({
+        attributes: nextAttributes,
+        stock_quantity: nextTotal,
+        in_stock: nextTotal > 0,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", prodRow.id);
+
+    if (updateErr) {
+      console.error("Error updating variant stock for product:", prodRow.id, updateErr);
+      throw updateErr;
+    }
+  }
+}
+
+/**
  * Atomic POS Sale recording & inventory depletion via stored procedure.
  */
 export async function recordPosSaleDb(payload: {
@@ -116,6 +217,8 @@ export async function recordPosSaleDb(payload: {
     brand: string;
     price: number;
     quantity: number;
+    variantId?: string;
+    variantLabel?: string;
   }>;
   customerId?: string;
   lotteryCode?: string;
@@ -148,6 +251,8 @@ export async function recordPosSaleDb(payload: {
     console.error("Error executing oroeco_record_pos_sale:", error);
     throw error;
   }
+
+  await depleteProductVariantsDb(payload.items);
 
   return data;
 }
@@ -235,7 +340,7 @@ export async function updateProductDetails(
     supplierCost?: number;
     barcode?: string;
     sku?: string;
-    attributes?: Record<string, string>;
+    attributes?: Record<string, any>;
     images?: string[];
   }
 ) {
@@ -265,7 +370,15 @@ export async function updateProductDetails(
     payload.supplier_cost = updates.supplierCost;
   if (updates.barcode !== undefined) payload.barcode = updates.barcode;
   if (updates.sku !== undefined) payload.sku = updates.sku;
-  if (updates.attributes !== undefined) payload.attributes = updates.attributes;
+  if (updates.attributes !== undefined) {
+    const normalized = normalizeAttributesWithVariants(updates.attributes);
+    payload.attributes = normalized.attributes;
+    // Invariante: se il prodotto ha varianti, la giacenza totale coincide sempre con la somma delle varianti
+    if (normalized.totalStock !== null) {
+      payload.stock_quantity = normalized.totalStock;
+      payload.in_stock = normalized.totalStock > 0;
+    }
+  }
   if (updates.images !== undefined) payload.images = updates.images;
 
   const { data, error } = await serviceClient

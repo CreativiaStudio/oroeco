@@ -17,6 +17,7 @@ import {
 import { DECEMBER_PICKUP_ONLY, STORE_CONTACT } from "@/lib/brandPolicy";
 import { SmartImage } from "@/components/ui/SmartImage";
 import { cn, formatPrice } from "@/lib/utils";
+import { getCartItemKey } from "@/lib/variants";
 import {
   FREE_SHIPPING_THRESHOLD,
   calculateTotals,
@@ -79,9 +80,9 @@ export function CartDrawer() {
     return () => clearTimeout(timer);
   }, [items, totals.subtotal, mounted]);
 
-  const handleRemove = (product: any, quantity: number) => {
+  const handleRemove = (product: any, quantity: number, variantId?: string) => {
     trackRemoveFromCart(product, quantity);
-    removeItem(product.id);
+    removeItem(getCartItemKey(product.id, variantId));
   };
 
   const handleBeginCheckout = () => {
@@ -93,8 +94,8 @@ export function CartDrawer() {
     [
       "Buongiorno ORO&co, desidero concludere il mio ordine con il servizio Concierge:",
       ...items.map(
-        ({ product, quantity }) =>
-          `• ${product.name} × ${quantity} — ${formatPrice(product.price * quantity)}`,
+        ({ product, quantity, variantLabel }) =>
+          `• ${product.name}${variantLabel ? ` (Modello: ${variantLabel})` : ""} × ${quantity} — ${formatPrice(product.price * quantity)}`,
       ),
       ...(DECEMBER_PICKUP_ONLY
         ? [`Modalità: Ritiro in gioielleria (${STORE_CONTACT.address})`]
@@ -227,17 +228,20 @@ export function CartDrawer() {
             </div>
           ) : (
             <ul className="divide-y divide-line">
-              {items.map(({ product, quantity }) => (
-                <li key={product.id} className="flex gap-4 p-5">
+              {items.map(({ product, quantity, variantId, variantLabel, variantImage }) => {
+                const itemKey = getCartItemKey(product.id, variantId);
+                return (
+                <li key={itemKey} className="flex gap-4 p-5">
                   <Link
                     href={`/prodotto/${product.slug}`}
                     onClick={closeCart}
                     className="shrink-0"
                   >
                     <SmartImage
-                      src={product.images[0]}
-                      alt={product.name}
-                      className="h-24 w-20 rounded-sm border border-line"
+                      src={variantImage || product.images[0]}
+                      alt={variantLabel ? `${product.name} — ${variantLabel}` : product.name}
+                      className="h-24 w-20 rounded-sm border border-line bg-white"
+                      imageClassName="object-contain"
                       sizes="80px"
                       fallbackLabel={product.name}
                     />
@@ -253,6 +257,11 @@ export function CartDrawer() {
                     >
                       {product.name}
                     </Link>
+                    {variantLabel ? (
+                      <span className="mt-0.5 text-xs font-medium text-[#8a795d]">
+                        Modello: {variantLabel}
+                      </span>
+                    ) : null}
                     <span className="mt-1 text-sm font-semibold text-ink">
                       {formatPrice(product.price)}
                     </span>
@@ -261,7 +270,7 @@ export function CartDrawer() {
                       <div className="inline-flex items-center rounded-sm border border-line">
                         <button
                           type="button"
-                          onClick={() => decrement(product.id)}
+                          onClick={() => decrement(itemKey)}
                           aria-label="Diminuisci quantità"
                           className="grid h-8 w-8 place-items-center text-graphite transition-colors hover:text-gold"
                         >
@@ -272,7 +281,7 @@ export function CartDrawer() {
                         </span>
                         <button
                           type="button"
-                          onClick={() => increment(product.id)}
+                          onClick={() => increment(itemKey)}
                           aria-label="Aumenta quantità"
                           className="grid h-8 w-8 place-items-center text-graphite transition-colors hover:text-gold"
                         >
@@ -281,7 +290,7 @@ export function CartDrawer() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleRemove(product, quantity)}
+                        onClick={() => handleRemove(product, quantity, variantId)}
                         aria-label="Rimuovi articolo"
                         className="inline-flex items-center gap-1 text-[0.65rem] uppercase tracking-[0.14em] text-graphite-soft transition-colors hover:text-red-600"
                       >
@@ -291,7 +300,8 @@ export function CartDrawer() {
                     </div>
                   </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </div>

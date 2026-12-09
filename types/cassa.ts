@@ -81,6 +81,9 @@ export interface CassaTicketLine {
   unitPrice: number;
   lineDiscount: number;
   lineTotal: number;
+  variantId?: string;
+  variantLabel?: string;
+  variantImage?: string;
 }
 
 export interface TaxBreakdown {

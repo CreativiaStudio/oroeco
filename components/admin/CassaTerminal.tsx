@@ -31,9 +31,18 @@ import {
 } from "lucide-react";
 import { AuraReceiptModal } from "@/components/admin/AuraReceiptModal";
 import { SdiInvoiceModal } from "@/components/admin/SdiInvoiceModal";
-import { findProductByCode, getAllProducts, searchProducts } from "@/lib/catalog";
+import { SmartImage } from "@/components/ui/SmartImage";
+import { getAllProducts } from "@/lib/catalog";
 import { playPosBeep, useBarcodeScanner } from "@/lib/useBarcodeScanner";
 import { cn, formatPrice } from "@/lib/utils";
+import {
+  depleteVariantStock,
+  findProductAndVariantByCode,
+  getCartItemKey,
+  getLineDisplayName,
+  getProductVariants,
+  sumVariantStock,
+} from "@/lib/variants";
 import { useInventoryStore } from "@/store/useInventoryStore";
 import {
   type CassaOperator,
@@ -47,7 +56,7 @@ import {
   type SdiInvoicePayload,
   type TaxBreakdown,
 } from "@/types/cassa";
-import type { Product } from "@/types/product";
+import type { Product, ProductVariant } from "@/types/product";
 
 type ScanState = "idle" | "ok" | "error";
 
@@ -88,9 +97,14 @@ export function CassaTerminal() {
   const [quickPaymentMethod, setQuickPaymentMethod] = useState<PaymentMethod>("cash");
   const [cashTenderedStr, setCashTenderedStr] = useState("");
 
-  // Modali fiscali
+  // Modali fiscali & modale scelta variante alla scansione
   const [auraModalOpen, setAuraModalOpen] = useState(false);
   const [sdiModalOpen, setSdiModalOpen] = useState(false);
+  const [pendingVariantProduct, setPendingVariantProduct] = useState<Product | null>(null);
+
+  // Catalogo live da Supabase (/api/admin/products) con fallback sicuro
+  const [liveProducts, setLiveProducts] = useState<Product[]>(() => getAllProducts());
+  const [catalogLoadedLive, setCatalogLoadedLive] = useState(false);
 
   // Feedback Toasts
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -99,7 +113,36 @@ export function CassaTerminal() {
   const getStock = useInventoryStore((state) => state.getStock);
   const batchDepleteStock = useInventoryStore((state) => state.batchDepleteStock);
 
-  const quickProducts = useMemo(() => getAllProducts().slice(0, 6), []);
+  const loadLiveCatalog = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/products?status=all", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.success && Array.isArray(data.products) && data.products.length > 0) {
+        setLiveProducts(data.products);
+        setCatalogLoadedLive(true);
+      }
+    } catch {
+      // Fallback silenzioso sul catalogo locale
+    }
+  }, []);
+
+  useEffect(() => {
+    loadLiveCatalog();
+  }, [loadLiveCatalog]);
+
+  const quickProducts = useMemo(() => liveProducts.slice(0, 6), [liveProducts]);
+
+  const getAvailableStockForProduct = useCallback(
+    (product: Product, variantId?: string) => {
+      if (variantId) {
+        const variant = getProductVariants(product).find((v) => v.id === variantId);
+        if (variant) return variant.stock;
+      }
+      return catalogLoadedLive ? product.stockQuantity : getStock(product.id);
+    },
+    [catalogLoadedLive, getStock],
+  );
 
   useEffect(() => setMounted(true), []);
 
@@ -170,20 +213,24 @@ export function CassaTerminal() {
   const cashTendered = Number.parseFloat(cashTenderedStr.replace(",", ".")) || 0;
   const changeDue = Math.max(0, cashTendered - total);
 
-  // Aggiunta prodotto alla vendita
+  // Aggiunta prodotto/variante alla vendita
   const addProductToTicket = useCallback(
-    (product: Product, quantity = 1) => {
-      const availableStock = getStock(product.id);
+    (product: Product, quantity = 1, variant?: ProductVariant) => {
+      const availableStock = getAvailableStockForProduct(product, variant?.id);
       if (availableStock <= 0) {
         pushToast({
           tone: "info",
           title: "Articolo esaurito a magazzino",
-          message: `Attenzione: ${product.name} risulta a giacenza 0. La vendita forzerà lo scarico.`,
+          message: `Attenzione: ${getLineDisplayName(product.name, variant?.label)} risulta a giacenza 0. La vendita forzerà lo scarico.`,
         });
       }
 
+      const targetKey = getCartItemKey(product.id, variant?.id);
+
       setTicketLines((current) => {
-        const existingIdx = current.findIndex((line) => line.product.id === product.id);
+        const existingIdx = current.findIndex(
+          (line) => getCartItemKey(line.product.id, line.variantId) === targetKey,
+        );
         if (existingIdx >= 0) {
           const updated = [...current];
           const nextQty = updated[existingIdx].quantity + quantity;
@@ -201,11 +248,39 @@ export function CassaTerminal() {
           unitPrice: product.price,
           lineDiscount: 0,
           lineTotal: product.price * quantity,
+          ...(variant
+            ? {
+                variantId: variant.id,
+                variantLabel: variant.label,
+                variantImage: variant.image,
+              }
+            : {}),
         };
         return [...current, newLine];
       });
     },
-    [getStock, pushToast],
+    [getAvailableStockForProduct, pushToast],
+  );
+
+  // Selezione prodotto con apertura automatica modale varianti se > 1 modello
+  const handleSelectCatalogProduct = useCallback(
+    (product: Product) => {
+      const variants = getProductVariants(product);
+      if (variants.length > 1) {
+        setPendingVariantProduct(product);
+        playPosBeep(1200, 0.06);
+        return;
+      }
+      const singleVariant = variants.length === 1 ? variants[0] : undefined;
+      addProductToTicket(product, 1, singleVariant);
+      playPosBeep(1200, 0.06);
+      pushToast({
+        tone: "success",
+        title: "Articolo Aggiunto",
+        message: `${product.brand} — ${getLineDisplayName(product.name, singleVariant?.label)}`,
+      });
+    },
+    [addProductToTicket, pushToast],
   );
 
   // Elaborazione scansione barcode
@@ -214,17 +289,25 @@ export function CassaTerminal() {
       const code = rawCode.trim();
       if (!code) return;
 
-      const product = findProductByCode(code);
-      if (product) {
-        addProductToTicket(product);
-        playPosBeep(1450, 0.08);
-        setScanState("ok");
-        setScanMessage(`Scansionato: ${product.brand} — ${product.name} (${formatPrice(product.price)})`);
-        pushToast({
-          tone: "success",
-          title: "Articolo Riconosciuto",
-          message: `${product.name} aggiunto allo scontrino.`,
-        });
+      const match = findProductAndVariantByCode(liveProducts, code);
+      if (match) {
+        if (match.needsVariantSelection) {
+          playPosBeep(1200, 0.06);
+          setScanState("ok");
+          setScanMessage(`Seleziona il modello per: ${match.product.name}`);
+          setPendingVariantProduct(match.product);
+        } else {
+          addProductToTicket(match.product, 1, match.variant);
+          playPosBeep(1450, 0.08);
+          setScanState("ok");
+          const label = getLineDisplayName(match.product.name, match.variant?.label);
+          setScanMessage(`Scansionato: ${match.product.brand} — ${label} (${formatPrice(match.product.price)})`);
+          pushToast({
+            tone: "success",
+            title: "Articolo Riconosciuto",
+            message: `${label} aggiunto allo scontrino.`,
+          });
+        }
       } else {
         playPosBeep(450, 0.2); // Tono grave di errore
         setScanState("error");
@@ -232,26 +315,56 @@ export function CassaTerminal() {
         pushToast({
           tone: "error",
           title: "Codice Sconosciuto",
-          message: `Nessun gioiello o orologio associato a ${code}.`,
+          message: `Nessun articolo associato a ${code}.`,
         });
       }
 
       window.setTimeout(() => setScanState("idle"), 1400);
     },
-    [addProductToTicket, pushToast],
+    [addProductToTicket, liveProducts, pushToast],
   );
 
   // Hook globale per pistola barcode hardware (<60ms)
   useBarcodeScanner({
     onScan: handleBarcodeScanned,
     minChars: 4,
-    enabled: !auraModalOpen && !sdiModalOpen,
+    enabled: !auraModalOpen && !sdiModalOpen && !pendingVariantProduct,
   });
 
-  const changeLineQuantity = (productId: string, delta: number) => {
+  // Scorciatoie tastiera 1..9 ed Escape per modale selezione variante
+  useEffect(() => {
+    if (!pendingVariantProduct) return;
+    const variants = getProductVariants(pendingVariantProduct);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setPendingVariantProduct(null);
+        window.setTimeout(() => barcodeRef.current?.focus(), 20);
+        return;
+      }
+      const num = Number(e.key);
+      if (Number.isInteger(num) && num >= 1 && num <= Math.min(9, variants.length)) {
+        e.preventDefault();
+        const chosen = variants[num - 1];
+        addProductToTicket(pendingVariantProduct, 1, chosen);
+        playPosBeep(1450, 0.08);
+        pushToast({
+          tone: "success",
+          title: "Modello Aggiunto",
+          message: `${getLineDisplayName(pendingVariantProduct.name, chosen.label)}`,
+        });
+        setPendingVariantProduct(null);
+        window.setTimeout(() => barcodeRef.current?.focus(), 20);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pendingVariantProduct, addProductToTicket, pushToast]);
+
+  const changeLineQuantity = (itemKey: string, delta: number) => {
     setTicketLines((current) =>
       current.flatMap((line) => {
-        if (line.product.id !== productId) return [line];
+        if (getCartItemKey(line.product.id, line.variantId) !== itemKey) return [line];
         const next = line.quantity + delta;
         if (next <= 0) return [];
         return [
@@ -265,8 +378,10 @@ export function CassaTerminal() {
     );
   };
 
-  const removeLine = (productId: string) => {
-    setTicketLines((current) => current.filter((line) => line.product.id !== productId));
+  const removeLine = (itemKey: string) => {
+    setTicketLines((current) =>
+      current.filter((line) => getCartItemKey(line.product.id, line.variantId) !== itemKey),
+    );
   };
 
   const resetTicket = useCallback(() => {
@@ -335,7 +450,40 @@ export function CassaTerminal() {
         message: `${docId} completato. Giacenze scalate per ${itemCount} articoli.`,
       });
 
-      // 3. Sincronizzazione transazione atomica su Supabase dedicato (background)
+      // 3. Aggiornamento immediato stato locale + sincronizzazione atomica su Supabase dedicato
+      const soldLines = ticketLines.map((line) => ({
+        productId: line.product.id,
+        variantId: line.variantId,
+        quantity: line.quantity,
+      }));
+
+      setLiveProducts((prev) =>
+        prev.map((p) => {
+          const matching = soldLines.filter((sl) => sl.productId === p.id);
+          if (matching.length === 0) return p;
+          const currentVariants = getProductVariants(p);
+          if (currentVariants.length > 0) {
+            let nextVariants = currentVariants;
+            for (const m of matching) {
+              nextVariants = depleteVariantStock(nextVariants, m.variantId, m.quantity).variants;
+            }
+            const nextTotal = sumVariantStock(nextVariants);
+            return {
+              ...p,
+              stockQuantity: nextTotal,
+              inStock: nextTotal > 0,
+              attributes: {
+                ...p.attributes,
+                variants: nextVariants,
+              },
+            };
+          }
+          const soldQty = matching.reduce((sum, m) => sum + m.quantity, 0);
+          const nextQty = Math.max(0, p.stockQuantity - soldQty);
+          return { ...p, stockQuantity: nextQty, inStock: nextQty > 0 };
+        }),
+      );
+
       try {
         fetch("/api/pos/sale", {
           method: "POST",
@@ -357,17 +505,23 @@ export function CassaTerminal() {
             items: ticketLines.map((line) => ({
               barcode: line.product.barcode,
               sku: line.product.sku,
-              name: line.product.name,
+              name: getLineDisplayName(line.product.name, line.variantLabel),
               brand: line.product.brand,
               price: line.unitPrice,
               quantity: line.quantity,
+              ...(line.variantId ? { variantId: line.variantId } : {}),
+              ...(line.variantLabel ? { variantLabel: line.variantLabel } : {}),
             })),
             rtReceiptNumber: saleType === "scontrino" ? docId : undefined,
             sdiIdentifier: saleType === "fattura" ? docId : undefined,
           }),
-        }).catch((err) => {
-          console.warn("[Oroeco POS] Supabase sync deferred:", err);
-        });
+        })
+          .then(() => {
+            loadLiveCatalog();
+          })
+          .catch((err) => {
+            console.warn("[Oroeco POS] Supabase sync deferred:", err);
+          });
       } catch (err) {
         console.warn("[Oroeco POS] Fetch unavailable:", err);
       }
@@ -391,12 +545,23 @@ export function CassaTerminal() {
       total,
       cashTendered,
       changeDue,
+      loadLiveCatalog,
     ],
   );
 
   const searchResults = useMemo(() => {
-    return searchQuery.trim() ? searchProducts(searchQuery).slice(0, 8) : [];
-  }, [searchQuery]);
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return liveProducts
+      .filter((p) => {
+        const variantsText = getProductVariants(p)
+          .map((v) => `${v.label} ${v.barcode || ""}`)
+          .join(" ");
+        const haystack = `${p.name} ${p.brand} ${p.sku} ${p.barcode} ${p.subcategoryLabel} ${variantsText}`.toLowerCase();
+        return haystack.includes(q);
+      })
+      .slice(0, 8);
+  }, [searchQuery, liveProducts]);
 
   const activeProfile = OPERATOR_PROFILES[operator];
 
@@ -603,7 +768,7 @@ export function CassaTerminal() {
                 </h2>
               </div>
               <span className="text-xs text-graphite-soft">
-                Cerca tra oltre 50 preziosi
+                {liveProducts.length} articoli a catalogo
               </span>
             </div>
 
@@ -631,25 +796,19 @@ export function CassaTerminal() {
             {searchResults.length > 0 ? (
               <ul className="mt-4 max-h-80 divide-y divide-line overflow-y-auto rounded-sm border border-line">
                 {searchResults.map((product) => {
-                  const stock = getStock(product.id);
+                  const stock = getAvailableStockForProduct(product);
+                  const variantCount = getProductVariants(product).length;
                   return (
                     <li key={product.id}>
                       <button
                         type="button"
-                        onClick={() => {
-                          addProductToTicket(product);
-                          playPosBeep(1200, 0.06);
-                          pushToast({
-                            tone: "success",
-                            title: "Articolo Aggiunto",
-                            message: `${product.brand} — ${product.name}`,
-                          });
-                        }}
+                        onClick={() => handleSelectCatalogProduct(product)}
                         className="flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left transition-colors hover:bg-pearl"
                       >
                         <div className="min-w-0">
                           <span className="block text-[0.62rem] font-bold uppercase tracking-[0.16em] text-gold">
                             {product.brand} · {product.subcategoryLabel}
+                            {variantCount > 1 ? ` · ${variantCount} modelli` : ""}
                           </span>
                           <span className="block truncate font-serif text-base text-ink">
                             {product.name}
@@ -676,7 +835,7 @@ export function CassaTerminal() {
                           </span>
                           <span className="mt-1 inline-flex items-center gap-1 text-[0.62rem] font-bold uppercase tracking-[0.12em] text-gold">
                             <Plus className="h-3 w-3" strokeWidth={2.5} />
-                            Aggiungi
+                            {variantCount > 1 ? "Scegli" : "Aggiungi"}
                           </span>
                         </div>
                       </button>
@@ -698,10 +857,7 @@ export function CassaTerminal() {
                     <button
                       key={product.id}
                       type="button"
-                      onClick={() => {
-                        addProductToTicket(product);
-                        playPosBeep(1200, 0.06);
-                      }}
+                      onClick={() => handleSelectCatalogProduct(product)}
                       className="inline-flex items-center gap-1.5 rounded-full border border-line bg-pearl px-3.5 py-1.5 text-xs text-graphite transition-colors hover:border-gold hover:bg-gold-tint/40 hover:text-ink"
                     >
                       <Plus className="h-3 w-3 text-gold" strokeWidth={2.5} />
@@ -747,9 +903,10 @@ export function CassaTerminal() {
               ) : (
                 <ul className="divide-y divide-line">
                   {ticketLines.map((line) => {
-                    const stock = getStock(line.product.id);
+                    const lineKey = getCartItemKey(line.product.id, line.variantId);
+                    const stock = getAvailableStockForProduct(line.product, line.variantId);
                     return (
-                      <li key={line.product.id} className="p-4 transition-colors hover:bg-pearl/40">
+                      <li key={lineKey} className="p-4 transition-colors hover:bg-pearl/40">
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <span className="block text-[0.6rem] font-bold uppercase tracking-[0.16em] text-gold">
@@ -758,13 +915,18 @@ export function CassaTerminal() {
                             <p className="truncate font-serif text-sm font-medium text-ink">
                               {line.product.name}
                             </p>
-                            <span className="block font-mono text-[0.62rem] text-graphite-soft">
+                            {line.variantLabel ? (
+                              <span className="mt-0.5 inline-block rounded-sm bg-gold-tint/70 px-1.5 py-0.5 text-[0.65rem] font-semibold text-ink">
+                                Modello: {line.variantLabel}
+                              </span>
+                            ) : null}
+                            <span className="mt-0.5 block font-mono text-[0.62rem] text-graphite-soft">
                               {line.product.sku} · Giacenza: {stock} pz
                             </span>
                           </div>
                           <button
                             type="button"
-                            onClick={() => removeLine(line.product.id)}
+                            onClick={() => removeLine(lineKey)}
                             aria-label="Rimuovi articolo"
                             className="text-graphite-soft transition-colors hover:text-red-600"
                           >
@@ -777,7 +939,7 @@ export function CassaTerminal() {
                           <div className="inline-flex items-center rounded-sm border border-line">
                             <button
                               type="button"
-                              onClick={() => changeLineQuantity(line.product.id, -1)}
+                              onClick={() => changeLineQuantity(lineKey, -1)}
                               aria-label="Diminuisci quantità"
                               className="grid h-8 w-8 place-items-center text-graphite hover:text-gold"
                             >
@@ -788,7 +950,7 @@ export function CassaTerminal() {
                             </span>
                             <button
                               type="button"
-                              onClick={() => changeLineQuantity(line.product.id, 1)}
+                              onClick={() => changeLineQuantity(lineKey, 1)}
                               aria-label="Aumenta quantità"
                               className="grid h-8 w-8 place-items-center text-graphite hover:text-gold"
                             >
@@ -983,6 +1145,107 @@ export function CassaTerminal() {
           finalizeSale("fattura", payload.invoiceNumber);
         }}
       />
+
+      {/* =========================================================================
+          MODALE SELEZIONE RAPIDA MODELLO ALLA SCANSIONE BARCODE
+          ========================================================================= */}
+      {pendingVariantProduct && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+          <button
+            type="button"
+            aria-label="Annulla selezione modello"
+            onClick={() => {
+              setPendingVariantProduct(null);
+              window.setTimeout(() => barcodeRef.current?.focus(), 20);
+            }}
+            className="absolute inset-0 bg-ink/65 backdrop-blur-sm"
+          />
+          <div className="relative z-10 w-full max-w-2xl overflow-hidden rounded-md border border-line bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-line bg-navy px-5 py-4 text-white">
+              <div>
+                <span className="block text-[0.62rem] font-bold uppercase tracking-[0.18em] text-gold-soft">
+                  {pendingVariantProduct.brand} · SKU {pendingVariantProduct.sku} · EAN {pendingVariantProduct.barcode}
+                </span>
+                <h3 className="mt-0.5 font-serif text-lg text-white">
+                  Seleziona Modello Scansionato
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingVariantProduct(null);
+                  window.setTimeout(() => barcodeRef.current?.focus(), 20);
+                }}
+                className="rounded-sm p-1.5 text-white/70 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="p-5">
+              <p className="mb-3 text-xs text-graphite">
+                <strong className="text-ink">{pendingVariantProduct.name}</strong> — Clicca il modello venduto o premi il numero da tastiera (1–{Math.min(9, getProductVariants(pendingVariantProduct).length)}):
+              </p>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {getProductVariants(pendingVariantProduct).map((variant, idx) => (
+                  <button
+                    key={variant.id}
+                    type="button"
+                    onClick={() => {
+                      addProductToTicket(pendingVariantProduct, 1, variant);
+                      playPosBeep(1450, 0.08);
+                      pushToast({
+                        tone: "success",
+                        title: "Modello Aggiunto",
+                        message: getLineDisplayName(pendingVariantProduct.name, variant.label),
+                      });
+                      setPendingVariantProduct(null);
+                      window.setTimeout(() => barcodeRef.current?.focus(), 20);
+                    }}
+                    className={cn(
+                      "flex items-center gap-3 rounded-sm border p-3 text-left transition-all hover:border-gold hover:bg-pearl",
+                      variant.stock <= 0 ? "border-line/70 opacity-65" : "border-line bg-white",
+                    )}
+                  >
+                    <span className="grid h-6 w-6 shrink-0 place-items-center rounded-sm bg-navy font-mono text-xs font-bold text-gold">
+                      {idx + 1}
+                    </span>
+                    <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-sm border border-line bg-white">
+                      <SmartImage
+                        src={variant.image || pendingVariantProduct.images[0]}
+                        alt={variant.label}
+                        className="h-full w-full bg-white"
+                        imageClassName="object-contain"
+                        sizes="56px"
+                        fallbackLabel={variant.label}
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-ink">{variant.label}</p>
+                      <p
+                        className={cn(
+                          "mt-0.5 text-xs font-medium",
+                          variant.stock > 0 ? "text-emerald-700" : "text-red-600",
+                        )}
+                      >
+                        Giacenza: {variant.stock} pz
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between border-t border-line bg-pearl px-5 py-3 text-xs text-graphite-soft">
+              <span>ESC per annullare</span>
+              <span className="font-mono font-bold text-ink">
+                {formatPrice(pendingVariantProduct.price)}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* =========================================================================
           SISTEMA TOAST FEEDBACK

@@ -3,6 +3,11 @@ import type Stripe from "stripe";
 import { DECEMBER_PICKUP_ONLY } from "@/lib/brandPolicy";
 import { getServiceSupabase } from "@/lib/supabase";
 import {
+  getLineDisplayName,
+  getProductVariants,
+  hasProductVariants,
+} from "@/lib/variants";
+import {
   FREE_SHIPPING_THRESHOLD,
   STANDARD_SHIPPING_COST,
   getStripeClient,
@@ -15,6 +20,7 @@ export const dynamic = "force-dynamic";
 interface CheckoutItemInput {
   id?: string;
   sku?: string;
+  variantId?: string;
   quantity: number;
 }
 
@@ -114,8 +120,11 @@ export async function POST(req: Request) {
     );
   }
 
-  // Merge duplicate item entries by sku/id
-  const qtyByKey = new Map<string, { id?: string; sku?: string; quantity: number }>();
+  // Merge duplicate item entries by (id || sku) + variantId
+  const qtyByKey = new Map<
+    string,
+    { id?: string; sku?: string; variantId?: string; quantity: number }
+  >();
   for (const item of rawItems) {
     const qty = Math.floor(Number(item?.quantity) || 0);
     if (qty < 1 || qty > 20) {
@@ -123,19 +132,21 @@ export async function POST(req: Request) {
     }
     const id = cleanStr(item?.id, 80) || undefined;
     const sku = cleanStr(item?.sku, 80) || undefined;
-    const key = id || sku;
-    if (!key) {
+    const variantId = cleanStr(item?.variantId, 80) || undefined;
+    const baseKey = id || sku;
+    if (!baseKey) {
       return NextResponse.json({ ok: false, error: "Identificativo prodotto mancante." }, { status: 400 });
     }
+    const key = variantId ? `${baseKey}::${variantId}` : baseKey;
     const prev = qtyByKey.get(key);
-    qtyByKey.set(key, { id, sku, quantity: (prev?.quantity || 0) + qty });
+    qtyByKey.set(key, { id, sku, variantId, quantity: (prev?.quantity || 0) + qty });
   }
 
   try {
     const sb = getServiceSupabase();
     const entries = Array.from(qtyByKey.values());
-    const ids = entries.map((e) => e.id).filter(Boolean) as string[];
-    const skus = entries.map((e) => e.sku).filter(Boolean) as string[];
+    const ids = [...new Set(entries.map((e) => e.id).filter(Boolean) as string[])];
+    const skus = [...new Set(entries.map((e) => e.sku).filter(Boolean) as string[])];
 
     const orClauses: string[] = [];
     if (ids.length) orClauses.push(`id.in.(${ids.join(",")})`);
@@ -143,7 +154,7 @@ export async function POST(req: Request) {
 
     const { data: dbProducts, error: dbErr } = await sb
       .from("oroeco_products")
-      .select("id,sku,barcode,name,brand_name,price,in_stock,stock_quantity,approval_status,images")
+      .select("id,sku,barcode,name,brand_name,price,in_stock,stock_quantity,approval_status,images,attributes")
       .or(orClauses.join(","));
 
     if (dbErr) throw dbErr;
@@ -152,8 +163,11 @@ export async function POST(req: Request) {
     const byId = new Map(rows.map((p) => [String(p.id), p]));
     const bySku = new Map(rows.map((p) => [String(p.sku), p]));
 
+    // Verifica somma quantità totali per prodotto quando sono presenti più varianti dello stesso SKU
+    const totalQtyByProdId = new Map<string, number>();
+
     const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = [];
-    const metaCart: Array<{ id: string; sku: string; qty: number }> = [];
+    const metaCart: Array<{ id: string; sku: string; qty: number; variantId?: string }> = [];
     let subtotal = 0;
 
     for (const entry of entries) {
@@ -164,11 +178,43 @@ export async function POST(req: Request) {
           { status: 400 },
         );
       }
-      if (!prod.in_stock || Number(prod.stock_quantity || 0) < entry.quantity) {
+
+      const prodId = String(prod.id);
+      const nextProdTotal = (totalQtyByProdId.get(prodId) || 0) + entry.quantity;
+      totalQtyByProdId.set(prodId, nextProdTotal);
+
+      if (!prod.in_stock || Number(prod.stock_quantity || 0) < nextProdTotal) {
         return NextResponse.json(
           { ok: false, error: `Disponibilità insufficiente per "${prod.name}".` },
           { status: 409 },
         );
+      }
+
+      let selectedVariant: ReturnType<typeof getProductVariants>[number] | undefined;
+      if (hasProductVariants(prod)) {
+        const variants = getProductVariants(prod);
+        if (!entry.variantId) {
+          return NextResponse.json(
+            { ok: false, error: `Seleziona la variante desiderata per "${prod.name}".` },
+            { status: 400 },
+          );
+        }
+        selectedVariant = variants.find((v) => v.id === entry.variantId);
+        if (!selectedVariant) {
+          return NextResponse.json(
+            { ok: false, error: `Variante non valida per "${prod.name}".` },
+            { status: 400 },
+          );
+        }
+        if (selectedVariant.stock < entry.quantity) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error: `Disponibilità insufficiente per "${prod.name}" (Modello: ${selectedVariant.label}).`,
+            },
+            { status: 409 },
+          );
+        }
       }
 
       const unitPriceEur = Number(prod.price);
@@ -181,6 +227,14 @@ export async function POST(req: Request) {
 
       subtotal += unitPriceEur * entry.quantity;
       const firstImage = Array.isArray(prod.images) ? prod.images.find((u: string) => /^https?:\/\//i.test(u)) : undefined;
+      const lineImage =
+        selectedVariant?.image && /^https?:\/\//i.test(selectedVariant.image)
+          ? selectedVariant.image
+          : firstImage;
+      const lineName = getLineDisplayName(String(prod.name), selectedVariant?.label).slice(0, 120);
+      const lineDesc = selectedVariant
+        ? `${prod.brand_name} · Modello: ${selectedVariant.label} · Cod. ${prod.sku}`
+        : `${prod.brand_name} · Cod. ${prod.sku}`;
 
       lineItems.push({
         quantity: entry.quantity,
@@ -188,15 +242,24 @@ export async function POST(req: Request) {
           currency: "eur",
           unit_amount: Math.round(unitPriceEur * 100),
           product_data: {
-            name: String(prod.name).slice(0, 120),
-            description: `${prod.brand_name} · Cod. ${prod.sku}`,
-            ...(firstImage ? { images: [firstImage] } : {}),
-            metadata: { sku: String(prod.sku), productId: String(prod.id) },
+            name: lineName,
+            description: lineDesc.slice(0, 200),
+            ...(lineImage ? { images: [lineImage] } : {}),
+            metadata: {
+              sku: String(prod.sku),
+              productId: prodId,
+              ...(selectedVariant ? { variantId: selectedVariant.id, variantLabel: selectedVariant.label } : {}),
+            },
           },
         },
       });
 
-      metaCart.push({ id: String(prod.id), sku: String(prod.sku), qty: entry.quantity });
+      metaCart.push({
+        id: prodId,
+        sku: String(prod.sku),
+        qty: entry.quantity,
+        ...(selectedVariant ? { variantId: selectedVariant.id } : {}),
+      });
     }
 
     const freeShipping = deliveryMethod === "pickup" || subtotal >= FREE_SHIPPING_THRESHOLD;
@@ -222,7 +285,11 @@ export async function POST(req: Request) {
     const stripe = getStripeClient();
 
     // Compact JSON strings respecting Stripe's 500-char metadata value cap
-    const cartMeta = JSON.stringify(metaCart.map((m) => ({ s: m.sku, q: m.qty })));
+    const cartMeta = JSON.stringify(
+      metaCart.map((m) =>
+        m.variantId ? { s: m.sku, q: m.qty, v: m.variantId } : { s: m.sku, q: m.qty },
+      ),
+    );
     const customerMeta = JSON.stringify({
       fn: firstName.slice(0, 40),
       ln: lastName.slice(0, 40),

@@ -3,12 +3,19 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { DECEMBER_PICKUP_ONLY } from "@/lib/brandPolicy";
-import type { CartItem, Product } from "@/types/product";
+import { getCartItemKey } from "@/lib/variants";
+import type { CartItem, Product, ProductVariant } from "@/types/product";
 
 /** Soglia di spedizione gratuita (euro). */
 export const FREE_SHIPPING_THRESHOLD = 150;
 /** Costo di spedizione sotto soglia (euro). */
 export const SHIPPING_COST = 9.9;
+
+function matchesCartKey(item: CartItem, itemKey: string): boolean {
+  if (getCartItemKey(item.product.id, item.variantId) === itemKey) return true;
+  // Retrocompatibilità con eventuali chiavi legacy basate solo su product.id
+  return !item.variantId && item.product.id === itemKey;
+}
 
 interface CartState {
   items: CartItem[];
@@ -19,13 +26,13 @@ interface CartState {
   closeCart: () => void;
   toggleCart: () => void;
   /** Aggiunge un prodotto (o incrementa la quantità). */
-  addItem: (product: Product, quantity?: number) => void;
-  /** Rimuove completamente una riga. */
-  removeItem: (productId: string) => void;
+  addItem: (product: Product, quantity?: number, variant?: ProductVariant) => void;
+  /** Rimuove completamente una riga (per chiave prodotto+variante o productId). */
+  removeItem: (itemKey: string) => void;
   /** Incrementa la quantità di una riga. */
-  increment: (productId: string) => void;
+  increment: (itemKey: string) => void;
   /** Decrementa la quantità (rimuove la riga a zero). */
-  decrement: (productId: string) => void;
+  decrement: (itemKey: string) => void;
   /** Svuota il carrello. */
   clearCart: () => void;
 }
@@ -40,45 +47,55 @@ export const useCartStore = create<CartState>()(
       closeCart: () => set({ isOpen: false }),
       toggleCart: () => set((state) => ({ isOpen: !state.isOpen })),
 
-      addItem: (product, quantity = 1) =>
+      addItem: (product, quantity = 1, variant) =>
         set((state) => {
-          const existing = state.items.find(
-            (item) => item.product.id === product.id,
-          );
+          const targetKey = getCartItemKey(product.id, variant?.id);
+          const existing = state.items.find((item) => matchesCartKey(item, targetKey));
           if (existing) {
             return {
               isOpen: true,
               items: state.items.map((item) =>
-                item.product.id === product.id
+                matchesCartKey(item, targetKey)
                   ? { ...item, quantity: item.quantity + quantity }
                   : item,
               ),
             };
           }
+          const newItem: CartItem = {
+            product,
+            quantity,
+            ...(variant
+              ? {
+                  variantId: variant.id,
+                  variantLabel: variant.label,
+                  variantImage: variant.image,
+                }
+              : {}),
+          };
           return {
             isOpen: true,
-            items: [...state.items, { product, quantity }],
+            items: [...state.items, newItem],
           };
         }),
 
-      removeItem: (productId) =>
+      removeItem: (itemKey) =>
         set((state) => ({
-          items: state.items.filter((item) => item.product.id !== productId),
+          items: state.items.filter((item) => !matchesCartKey(item, itemKey)),
         })),
 
-      increment: (productId) =>
+      increment: (itemKey) =>
         set((state) => ({
           items: state.items.map((item) =>
-            item.product.id === productId
+            matchesCartKey(item, itemKey)
               ? { ...item, quantity: item.quantity + 1 }
               : item,
           ),
         })),
 
-      decrement: (productId) =>
+      decrement: (itemKey) =>
         set((state) => ({
           items: state.items.flatMap((item) => {
-            if (item.product.id !== productId) return [item];
+            if (!matchesCartKey(item, itemKey)) return [item];
             if (item.quantity <= 1) return [];
             return [{ ...item, quantity: item.quantity - 1 }];
           }),

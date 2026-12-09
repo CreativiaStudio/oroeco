@@ -14,6 +14,20 @@ export type ProductCategory =
   | "casa"
   | "natale";
 
+/** Variante selezionabile di un prodotto (es. modello/soggetto/misura). */
+export interface ProductVariant {
+  /** Slug kebab-case univoco dentro il prodotto, es. "stelle-di-natale". */
+  id: string;
+  /** Etichetta leggibile, es. "Albero Stelle di Natale". */
+  label: string;
+  /** URL foto singola pulita. */
+  image: string;
+  /** Giacenza disponibile per la variante (intero >= 0). */
+  stock: number;
+  /** Opzionale: EAN/barcode dedicato alla singola variante. */
+  barcode?: string;
+}
+
 /** Attributi tecnici del prezioso (metalli, carati, pietre, movimenti…). */
 export interface ProductAttributes {
   /** Es. "Oro giallo 18 kt", "Acciaio 316L", "Argento 925". */
@@ -44,6 +58,10 @@ export interface ProductAttributes {
   color?: string;
   /** Materiale principale (per accessori/casa). */
   material?: string;
+  /** Varianti selezionabili salvate in attributes.variants. */
+  variants?: ProductVariant[];
+  /** Etichetta gruppo varianti, es. "Modello" o "Soggetto". */
+  variantGroupLabel?: string;
 }
 
 /** Marchio trattato in gioielleria. */
@@ -128,6 +146,9 @@ export interface Product {
 export interface CartItem {
   product: Product;
   quantity: number;
+  variantId?: string;
+  variantLabel?: string;
+  variantImage?: string;
 }
 
 /** Riga dello scontrino in costruzione alla cassa banco. */

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Heart } from "lucide-react";
 import { SmartImage } from "@/components/ui/SmartImage";
 import { cn, formatPrice } from "@/lib/utils";
+import { getProductVariants } from "@/lib/variants";
 import { useWishlistStore } from "@/store/useWishlistStore";
 import type { Product } from "@/types/product";
 
@@ -24,6 +25,7 @@ export function ProductCard({ product, priority, className }: ProductCardProps) 
 
   const inWishlist = mounted && wishlistIds.includes(product.id);
   const hoverImage = product.images[1];
+  const variants = getProductVariants(product);
 
   const badge = product.isNew
     ? "Nuovo"
@@ -110,6 +112,11 @@ export function ProductCard({ product, priority, className }: ProductCardProps) 
             </span>
           ) : null}
         </div>
+        {variants.length > 1 ? (
+          <span className="text-[0.62rem] uppercase tracking-[0.12em] text-[#8a795d]">
+            {variants.length} modelli · prezzo per 1 pezzo
+          </span>
+        ) : null}
       </div>
 
       {/* Intera card cliccabile: un unico link sovrapposto apre il prodotto. */}
