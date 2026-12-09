@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { DECEMBER_PICKUP_ONLY } from "@/lib/brandPolicy";
+import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 import { getServiceSupabase } from "@/lib/supabase";
 import {
   getLineDisplayName,
@@ -56,16 +57,38 @@ function cleanStr(val: unknown, max = 140): string {
     .slice(0, max);
 }
 
+const ALLOWED_CHECKOUT_HOSTS = new Set([
+  "www.oroeco.it",
+  "oroeco.it",
+  "oroeco.vercel.app",
+  "localhost:3000",
+  "127.0.0.1:3000",
+]);
+
 function resolveOrigin(req: Request): string {
   const envOrigin = (process.env.NEXT_PUBLIC_SITE_URL || "").trim().replace(/\/+$/, "");
   if (envOrigin && /^https?:\/\//i.test(envOrigin)) return envOrigin;
-  const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
-  const proto = req.headers.get("x-forwarded-proto") || (host?.includes("localhost") ? "http" : "https");
-  if (host) return `${proto}://${host}`;
-  return "https://oroeco.vercel.app";
+  const host = (req.headers.get("x-forwarded-host") || req.headers.get("host") || "").trim().toLowerCase();
+  if (host && ALLOWED_CHECKOUT_HOSTS.has(host)) {
+    const proto = host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https";
+    return `${proto}://${host}`;
+  }
+  return "https://www.oroeco.it";
 }
 
 export async function POST(req: Request) {
+  const ip = getClientIp(req);
+  const rl = checkRateLimit("checkout_stripe", ip, {
+    limit: 15,
+    windowMs: 15 * 60 * 1000,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { ok: false, error: "Troppi tentativi di checkout. Attendi qualche minuto." },
+      { status: 429 },
+    );
+  }
+
   if (!isStripeConfigured()) {
     return NextResponse.json(
       {
@@ -148,18 +171,24 @@ export async function POST(req: Request) {
     const ids = [...new Set(entries.map((e) => e.id).filter(Boolean) as string[])];
     const skus = [...new Set(entries.map((e) => e.sku).filter(Boolean) as string[])];
 
-    const orClauses: string[] = [];
-    if (ids.length) orClauses.push(`id.in.(${ids.join(",")})`);
-    if (skus.length) orClauses.push(`sku.in.(${skus.join(",")})`);
+    const CHECKOUT_COLUMNS = "id,sku,barcode,name,brand_name,price,in_stock,stock_quantity,approval_status,images,attributes";
+    const [byIdsRes, bySkusRes] = await Promise.all([
+      ids.length > 0
+        ? sb.from("oroeco_products").select(CHECKOUT_COLUMNS).in("id", ids)
+        : Promise.resolve({ data: [], error: null }),
+      skus.length > 0
+        ? sb.from("oroeco_products").select(CHECKOUT_COLUMNS).in("sku", skus)
+        : Promise.resolve({ data: [], error: null }),
+    ]);
 
-    const { data: dbProducts, error: dbErr } = await sb
-      .from("oroeco_products")
-      .select("id,sku,barcode,name,brand_name,price,in_stock,stock_quantity,approval_status,images,attributes")
-      .or(orClauses.join(","));
+    if (byIdsRes.error) throw byIdsRes.error;
+    if (bySkusRes.error) throw bySkusRes.error;
 
-    if (dbErr) throw dbErr;
-
-    const rows = dbProducts || [];
+    const mergedById = new Map<string, any>();
+    for (const p of [...(byIdsRes.data || []), ...(bySkusRes.data || [])]) {
+      mergedById.set(String(p.id), p);
+    }
+    const rows = Array.from(mergedById.values());
     const byId = new Map(rows.map((p) => [String(p.id), p]));
     const bySku = new Map(rows.map((p) => [String(p.sku), p]));
 
@@ -354,7 +383,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, url: session.url, sessionId: session.id });
   } catch (err) {
     console.error("[API Checkout Stripe] Errore creazione sessione:", err);
-    const message = err instanceof Error ? err.message : "Errore avvio pagamento Stripe.";
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: "Errore temporaneo durante l'avvio del pagamento Stripe. Riprova tra qualche istante." },
+      { status: 500 },
+    );
   }
 }

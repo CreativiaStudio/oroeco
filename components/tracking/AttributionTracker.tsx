@@ -1,13 +1,18 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { usePathname } from "next/navigation";
 import { captureAttribution } from "@/lib/attribution";
-import { trackContact } from "@/lib/analytics";
+import { trackContact, trackPageView } from "@/lib/analytics";
 
 /**
- * Inizializza l'attribuzione UTM/referrer/click-ID e traccia i click su WhatsApp e Telefono.
+ * Inizializza l'attribuzione UTM/referrer/click-ID, registra le visualizzazioni pagina
+ * first-party e traccia i click su WhatsApp e Telefono.
  */
 export function AttributionTracker() {
+  const pathname = usePathname();
+  const lastTrackedRef = useRef<{ path: string; at: number } | null>(null);
+
   useEffect(() => {
     const attr = captureAttribution();
     if (attr) {
@@ -37,6 +42,17 @@ export function AttributionTracker() {
     document.addEventListener("click", handleClick, true);
     return () => document.removeEventListener("click", handleClick, true);
   }, []);
+
+  useEffect(() => {
+    if (!pathname || pathname.startsWith("/admin")) return;
+    const now = Date.now();
+    const prev = lastTrackedRef.current;
+    if (prev && prev.path === pathname && now - prev.at < 2000) {
+      return;
+    }
+    lastTrackedRef.current = { path: pathname, at: now };
+    trackPageView(pathname);
+  }, [pathname]);
 
   return null;
 }

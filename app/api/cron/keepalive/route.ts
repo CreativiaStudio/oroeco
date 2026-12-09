@@ -1,41 +1,47 @@
 import { NextResponse } from "next/server";
+import { timingSafeStringEqual } from "@/lib/adminAuth";
 import { getServiceSupabase } from "@/lib/supabase";
 
 /**
  * Endpoint Keep-Alive per Supabase.
- * Invocato automaticamente da Vercel Cron (o da un cron esterno) ogni giorno alle 04:00 UTC.
- * Esegue una query leggera sul database dedicato di Oroeco per azzerare il timer di inattività
- * ed evitare la sospensione automatica del piano free Supabase dopo 7 giorni.
+ * Protetto opzionalmente da `CRON_SECRET` (header `Authorization: Bearer <secret>`) e senza leak interni.
  */
-export async function GET() {
+export async function GET(req: Request) {
+  const expectedSecret = (process.env.CRON_SECRET || "").trim();
+  if (expectedSecret) {
+    const authHeader = (req.headers.get("authorization") || "").trim();
+    const token = authHeader.toLowerCase().startsWith("bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+    if (!token || !(await timingSafeStringEqual(token, expectedSecret))) {
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+    }
+  }
+
   const startTime = Date.now();
   try {
     const supabase = getServiceSupabase();
-    const { count, error } = await supabase
+    const { error } = await supabase
       .from("oroeco_products")
-      .select("*", { count: "exact", head: true });
+      .select("id", { count: "exact", head: true });
 
     if (error) {
       console.error("[Supabase KeepAlive] Errore query:", error);
-      return NextResponse.json(
-        { success: false, error: error.message },
-        { status: 500 }
-      );
+      return NextResponse.json({ success: false, status: "error" }, { status: 500 });
     }
 
     const durationMs = Date.now() - startTime;
-    return NextResponse.json({
-      success: true,
-      timestamp: new Date().toISOString(),
-      durationMs,
-      productsCount: count,
-      message: "Supabase Oroeco keep-alive ping successful. Inactivity timer reset.",
-    });
-  } catch (err: any) {
-    console.error("[Supabase KeepAlive] Eccezione:", err);
     return NextResponse.json(
-      { success: false, error: err?.message || "Unknown error" },
-      { status: 500 }
+      {
+        success: true,
+        status: "healthy",
+        timestamp: new Date().toISOString(),
+        durationMs,
+      },
+      { headers: { "Cache-Control": "no-store" } },
     );
+  } catch (err) {
+    console.error("[Supabase KeepAlive] Eccezione:", err);
+    return NextResponse.json({ success: false, status: "error" }, { status: 500 });
   }
 }

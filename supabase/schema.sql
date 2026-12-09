@@ -503,7 +503,12 @@ END;
 $$;
 
 -- ==============================================================================
--- 7. ROW LEVEL SECURITY (RLS) POLICIES
+-- 7. ROW LEVEL SECURITY (RLS) & FUNZIONI SICURE
+-- ==============================================================================
+-- Tutte le tabelle applicative hanno RLS abilitato e zero policy pubbliche/anon/authenticated:
+-- ogni lettura/scrittura applicativa transita esclusivamente tramite API e Server Component
+-- lato server via SUPABASE_SERVICE_ROLE_KEY con proiezioni sicure.
+-- Vedi anche `supabase/security_hardening.sql`.
 -- ==============================================================================
 ALTER TABLE oroeco_brands ENABLE ROW LEVEL SECURITY;
 ALTER TABLE oroeco_categories ENABLE ROW LEVEL SECURITY;
@@ -515,61 +520,34 @@ ALTER TABLE oroeco_inventory_transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE oroeco_aura_receipts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE oroeco_audit_log ENABLE ROW LEVEL SECURITY;
 
--- 7.1 Politiche di lettura pubblica per il catalogo e-commerce
-CREATE POLICY "Public read access for active brands"
-    ON oroeco_brands FOR SELECT
-    USING (is_active = true);
+REVOKE ALL ON FUNCTION oroeco_record_pos_sale(
+  TEXT, TEXT, TEXT, TEXT, NUMERIC, TEXT, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, JSONB, UUID, TEXT, TEXT, TEXT
+) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION oroeco_record_pos_sale(
+  TEXT, TEXT, TEXT, TEXT, NUMERIC, TEXT, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, JSONB, UUID, TEXT, TEXT, TEXT
+) TO service_role;
 
-CREATE POLICY "Public read access for active categories"
-    ON oroeco_categories FOR SELECT
-    USING (is_active = true);
-
-CREATE POLICY "Public read access for products"
-    ON oroeco_products FOR SELECT
-    USING (true);
-
--- 7.2 Politiche di accesso per lo staff autenticato (Renato, Carmela, Maria)
-CREATE POLICY "Staff all access to brands"
-    ON oroeco_brands FOR ALL
-    TO authenticated
-    USING (true) WITH CHECK (true);
-
-CREATE POLICY "Staff all access to categories"
-    ON oroeco_categories FOR ALL
-    TO authenticated
-    USING (true) WITH CHECK (true);
-
-CREATE POLICY "Staff all access to products"
-    ON oroeco_products FOR ALL
-    TO authenticated
-    USING (true) WITH CHECK (true);
-
-CREATE POLICY "Staff all access to customers"
-    ON oroeco_customers FOR ALL
-    TO authenticated
-    USING (true) WITH CHECK (true);
-
-CREATE POLICY "Staff all access to sales"
-    ON oroeco_sales FOR ALL
-    TO authenticated
-    USING (true) WITH CHECK (true);
-
-CREATE POLICY "Staff all access to sale items"
-    ON oroeco_sale_items FOR ALL
-    TO authenticated
-    USING (true) WITH CHECK (true);
-
-CREATE POLICY "Staff all access to inventory transactions"
-    ON oroeco_inventory_transactions FOR ALL
-    TO authenticated
-    USING (true) WITH CHECK (true);
-
-CREATE POLICY "Staff all access to aura receipts"
-    ON oroeco_aura_receipts FOR ALL
-    TO authenticated
-    USING (true) WITH CHECK (true);
-
-CREATE POLICY "Staff read access to audit log"
-    ON oroeco_audit_log FOR SELECT
-    TO authenticated
-    USING (true);
+CREATE TABLE IF NOT EXISTS public.oroeco_analytics_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_name TEXT NOT NULL,
+  event_id TEXT,
+  visitor_id TEXT NOT NULL,
+  session_id TEXT,
+  page_path TEXT NOT NULL,
+  referrer_host TEXT,
+  traffic_channel TEXT NOT NULL DEFAULT 'direct',
+  utm_source TEXT,
+  utm_medium TEXT,
+  utm_campaign TEXT,
+  device_type TEXT NOT NULL DEFAULT 'desktop',
+  product_sku TEXT,
+  product_name TEXT,
+  product_brand TEXT,
+  product_category TEXT,
+  event_value NUMERIC(12,2),
+  consent_analytics BOOLEAN NOT NULL DEFAULT false,
+  consent_marketing BOOLEAN NOT NULL DEFAULT false,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE public.oroeco_analytics_events ENABLE ROW LEVEL SECURITY;

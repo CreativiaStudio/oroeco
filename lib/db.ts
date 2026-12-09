@@ -1,4 +1,4 @@
-import { getServiceSupabase, supabase } from "@/lib/supabase";
+import { getServiceSupabase } from "@/lib/supabase";
 import {
   depleteVariantStock,
   normalizeAttributesWithVariants,
@@ -58,11 +58,125 @@ export async function getDbInventoryTransactions(
   }));
 }
 
+const PUBLIC_PRODUCT_COLUMNS = [
+  "id",
+  "slug",
+  "name",
+  "brand_name",
+  "category",
+  "subcategory",
+  "subcategory_label",
+  "price",
+  "compare_at_price",
+  "images",
+  "description",
+  "short_description",
+  "in_stock",
+  "stock_quantity",
+  "barcode",
+  "sku",
+  "attributes",
+  "tags",
+  "is_featured",
+  "is_new",
+  "is_christmas",
+  "approval_status",
+  "created_at",
+].join(",");
+
+function buildBrandSlug(brandName: unknown): string {
+  if (typeof brandName !== "string" || !brandName.trim()) return "";
+  return brandName
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function mapDbRowToProduct(p: any, includePrivateFields: boolean): Product {
+  const base: Product = {
+    id: p.id,
+    slug: p.slug,
+    name: p.name,
+    brand: p.brand_name,
+    brandSlug: buildBrandSlug(p.brand_name),
+    category: p.category,
+    subcategory: p.subcategory,
+    subcategoryLabel: p.subcategory_label,
+    price: Number(p.price),
+    ...(p.compare_at_price ? { compareAtPrice: Number(p.compare_at_price) } : {}),
+    currency: "EUR",
+    images: p.images || [],
+    description: p.description || "",
+    shortDescription: p.short_description || "",
+    inStock: p.in_stock,
+    stockQuantity: p.stock_quantity,
+    barcode: p.barcode,
+    sku: p.sku,
+    attributes: p.attributes || {},
+    tags: p.tags || [],
+    isFeatured: p.is_featured,
+    isNew: p.is_new,
+    isChristmas: p.is_christmas,
+    approvalStatus: p.approval_status || "approved",
+    createdAt: p.created_at,
+  };
+
+  if (!includePrivateFields) {
+    return base;
+  }
+
+  return {
+    ...base,
+    supplierCost: p.supplier_cost ? Number(p.supplier_cost) : undefined,
+    markupMultiplier: p.markup_multiplier ? Number(p.markup_multiplier) : undefined,
+    supplierName: p.supplier_name || undefined,
+    invoiceRef: p.invoice_ref || undefined,
+  };
+}
+
+/** Rimuove qualsiasi dato gestionale riservato (costi fornitore, ricarichi, fatture) per lo storefront pubblico. */
+export function sanitizePublicProduct(product: Product): Product {
+  const clean: Product = {
+    id: product.id,
+    slug: product.slug,
+    name: product.name,
+    brand: product.brand,
+    brandSlug: product.brandSlug,
+    category: product.category,
+    subcategory: product.subcategory,
+    subcategoryLabel: product.subcategoryLabel,
+    price: product.price,
+    currency: product.currency,
+    images: product.images,
+    description: product.description,
+    shortDescription: product.shortDescription,
+    inStock: product.inStock,
+    stockQuantity: product.stockQuantity,
+    barcode: product.barcode,
+    sku: product.sku,
+    attributes: product.attributes,
+    tags: product.tags,
+    isFeatured: product.isFeatured,
+    isNew: product.isNew,
+    isChristmas: product.isChristmas,
+    approvalStatus: product.approvalStatus,
+    createdAt: product.createdAt,
+  };
+  if (product.compareAtPrice !== undefined) clean.compareAtPrice = product.compareAtPrice;
+  if (product.rating !== undefined) clean.rating = product.rating;
+  if (product.reviewsCount !== undefined) clean.reviewsCount = product.reviewsCount;
+  return clean;
+}
+
 /**
- * Fetch all brands from dedicated Supabase instance.
+ * Fetch all brands from dedicated Supabase instance (server-side service role).
  */
 export async function getDbBrands(): Promise<Brand[]> {
-  const { data, error } = await supabase
+  const serviceClient = getServiceSupabase();
+  const { data, error } = await serviceClient
     .from("oroeco_brands")
     .select("*")
     .eq("is_active", true)
@@ -84,14 +198,45 @@ export async function getDbBrands(): Promise<Brand[]> {
 }
 
 /**
- * Fetch all products from dedicated Supabase instance.
+ * Fetch ONLY approved public products using explicit non-sensitive column projection.
  */
-export async function getDbProducts(): Promise<Product[]> {
+export async function getPublicDbProducts(): Promise<Product[]> {
+  const serviceClient = getServiceSupabase();
   const PAGE_SIZE = 1000;
   const allRows: any[] = [];
 
   for (let offset = 0; offset < 10000; offset += PAGE_SIZE) {
-    const { data, error } = await supabase
+    const { data, error } = await serviceClient
+      .from("oroeco_products")
+      .select(PUBLIC_PRODUCT_COLUMNS)
+      .eq("approval_status", "approved")
+      .order("created_at", { ascending: false })
+      .range(offset, offset + PAGE_SIZE - 1);
+
+    if (error) {
+      console.error("Error fetching public products from Supabase:", error);
+      if (allRows.length === 0) return [];
+      break;
+    }
+
+    if (!data || data.length === 0) break;
+    allRows.push(...data);
+    if (data.length < PAGE_SIZE) break;
+  }
+
+  return allRows.map((p) => mapDbRowToProduct(p, false));
+}
+
+/**
+ * Fetch all products (including Solo Cassa and supplier costs) — RESERVED FOR AUTHENTICATED ADMIN API ONLY.
+ */
+export async function getDbProducts(): Promise<Product[]> {
+  const serviceClient = getServiceSupabase();
+  const PAGE_SIZE = 1000;
+  const allRows: any[] = [];
+
+  for (let offset = 0; offset < 10000; offset += PAGE_SIZE) {
+    const { data, error } = await serviceClient
       .from("oroeco_products")
       .select("*")
       .order("created_at", { ascending: false })
@@ -108,45 +253,7 @@ export async function getDbProducts(): Promise<Product[]> {
     if (data.length < PAGE_SIZE) break;
   }
 
-  return allRows.map((p) => ({
-    id: p.id,
-    slug: p.slug,
-    name: p.name,
-    brand: p.brand_name,
-    brandSlug: p.brand_name
-      ? p.brand_name
-          .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "")
-          .toLowerCase()
-          .replace(/&/g, "")
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-+|-+$/g, "")
-      : "",
-    category: p.category,
-    subcategory: p.subcategory,
-    subcategoryLabel: p.subcategory_label,
-    price: Number(p.price),
-    compareAtPrice: p.compare_at_price ? Number(p.compare_at_price) : undefined,
-    currency: "EUR",
-    images: p.images || [],
-    description: p.description || "",
-    shortDescription: p.short_description || "",
-    inStock: p.in_stock,
-    stockQuantity: p.stock_quantity,
-    barcode: p.barcode,
-    sku: p.sku,
-    attributes: p.attributes || {},
-    tags: p.tags || [],
-    isFeatured: p.is_featured,
-    isNew: p.is_new,
-    isChristmas: p.is_christmas,
-    approvalStatus: p.approval_status || "approved",
-    supplierCost: p.supplier_cost ? Number(p.supplier_cost) : undefined,
-    markupMultiplier: p.markup_multiplier ? Number(p.markup_multiplier) : undefined,
-    supplierName: p.supplier_name || undefined,
-    invoiceRef: p.invoice_ref || undefined,
-    createdAt: p.created_at,
-  }));
+  return allRows.map((p) => mapDbRowToProduct(p, true));
 }
 
 /**

@@ -5,9 +5,17 @@ import {
   type StoredAppointmentBooking,
 } from "@/lib/appointmentsServer";
 import { STORE_CONTACT } from "@/lib/brandPolicy";
+import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 import { getServiceSupabase } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
+
+function cleanText(val: unknown, max: number): string {
+  return String(val ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+}
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
@@ -45,6 +53,18 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const ip = getClientIp(req);
+  const rl = checkRateLimit("appointments_post", ip, {
+    limit: 6,
+    windowMs: 15 * 60 * 1000,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { ok: false, error: "Troppe richieste di prenotazione. Riprova tra qualche minuto." },
+      { status: 429 },
+    );
+  }
+
   let body: Record<string, unknown>;
   try {
     const parsed = await req.json();
@@ -56,23 +76,30 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "JSON non valido" }, { status: 400 });
   }
 
-  const firstName = String(body.firstName || "").trim();
-  const lastName = String(body.lastName || "").trim();
-  const phone = String(body.phone || "").trim();
-  const email = String(body.email || "").trim().toLowerCase();
-  const date = String(body.date || "").trim();
-  const time = String(body.time || "").trim();
-  const service = String(body.service || "").trim() || "Consulenza in Gioielleria";
-  const brand = String(body.brand || "").trim();
-  const referenteRaw = String(body.referente || "Qualsiasi").trim();
+  const firstName = cleanText(body.firstName, 60);
+  const lastName = cleanText(body.lastName, 60);
+  const phone = cleanText(body.phone, 30);
+  const email = cleanText(body.email, 120).toLowerCase();
+  const date = cleanText(body.date, 10);
+  const time = cleanText(body.time, 10);
+  const service = cleanText(body.service, 100) || "Consulenza in Gioielleria";
+  const brand = cleanText(body.brand, 80);
+  const referenteRaw = cleanText(body.referente || "Qualsiasi", 20);
   const referente = ["Renato", "Patrizia", "Zia"].includes(referenteRaw)
     ? referenteRaw
     : "Qualsiasi";
-  const notes = String(body.notes || "").trim();
+  const notes = cleanText(body.notes, 400);
 
-  if (!firstName || !phone || !date || !time) {
+  if (!firstName || !phone || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !time) {
     return NextResponse.json(
-      { ok: false, error: "Nome, telefono, data e orario sono obbligatori." },
+      { ok: false, error: "Nome, telefono, data (YYYY-MM-DD) e orario sono obbligatori." },
+      { status: 400 },
+    );
+  }
+
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return NextResponse.json(
+      { ok: false, error: "Indirizzo email non valido." },
       { status: 400 },
     );
   }
@@ -127,29 +154,16 @@ export async function POST(req: Request) {
       throw logErr;
     }
 
-    // Il vincolo DB `customer_identifier_check` richiede email o fiscal_code per B2C.
+    // Crea una nuova anagrafica solo se non già presente; mai sovrascrivere un cliente esistente da form pubblico.
     if (email) {
       const noteLine = `[APPUNTAMENTO ${date} ${time}] ${service}${brand ? ` · ${brand}` : ""}`;
       const { data: existingCustomer } = await supabase
         .from("oroeco_customers")
-        .select("id, notes")
+        .select("id")
         .eq("email", email)
         .maybeSingle();
 
-      if (existingCustomer?.id) {
-        const mergedNotes = existingCustomer.notes
-          ? `${existingCustomer.notes}\n${noteLine}`
-          : noteLine;
-        await supabase
-          .from("oroeco_customers")
-          .update({
-            first_name: firstName,
-            last_name: lastName || null,
-            phone,
-            notes: mergedNotes,
-          })
-          .eq("id", existingCustomer.id);
-      } else {
+      if (!existingCustomer?.id) {
         await supabase.from("oroeco_customers").insert({
           customer_type: "b2c",
           first_name: firstName,

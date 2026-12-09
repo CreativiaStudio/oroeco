@@ -6,49 +6,19 @@ import {
   isAdminAuthConfigured,
   verifyAdminCredentials,
 } from "@/lib/adminAuth";
-
-interface RateBucket {
-  count: number;
-  resetAt: number;
-}
+import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS_PER_WINDOW = 10;
-const attemptsByIp = new Map<string, RateBucket>();
-
-function getClientIp(req: Request): string {
-  const fwd = req.headers.get("x-forwarded-for") || "";
-  const first = fwd.split(",")[0]?.trim();
-  return first || req.headers.get("x-real-ip") || "unknown";
-}
-
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const bucket = attemptsByIp.get(ip);
-  if (!bucket || bucket.resetAt <= now) {
-    return false;
-  }
-  return bucket.count >= MAX_ATTEMPTS_PER_WINDOW;
-}
-
-function recordFailure(ip: string): void {
-  const now = Date.now();
-  const bucket = attemptsByIp.get(ip);
-  if (!bucket || bucket.resetAt <= now) {
-    attemptsByIp.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
-  } else {
-    bucket.count += 1;
-  }
-}
-
-function clearFailures(ip: string): void {
-  attemptsByIp.delete(ip);
-}
 
 export async function POST(req: Request) {
   const ip = getClientIp(req);
+  const rl = checkRateLimit("admin_login", ip, {
+    limit: MAX_ATTEMPTS_PER_WINDOW,
+    windowMs: LOGIN_WINDOW_MS,
+  });
 
-  if (isRateLimited(ip)) {
+  if (!rl.allowed) {
     return NextResponse.json(
       { ok: false, error: "Troppi tentativi di accesso. Riprova tra qualche minuto." },
       { status: 429 },
@@ -82,7 +52,6 @@ export async function POST(req: Request) {
 
   const verified = await verifyAdminCredentials(operator, password);
   if (!verified.ok) {
-    recordFailure(ip);
     if (verified.reason === "unconfigured") {
       return NextResponse.json(
         {
@@ -96,7 +65,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "Credenziali non valide." }, { status: 401 });
   }
 
-  clearFailures(ip);
   const token = await createAdminSessionToken({
     operator: verified.operator,
     role: verified.role,

@@ -126,7 +126,7 @@ export default function RootLayout({
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
-            __html: JSON.stringify(getOrganizationAndWebsiteSchema()),
+            __html: JSON.stringify(getOrganizationAndWebsiteSchema()).replace(/</g, "\\u003c"),
           }}
         />
       </head>

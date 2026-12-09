@@ -78,7 +78,7 @@ async function importHmacKey(secret: string): Promise<CryptoKey> {
 }
 
 /** Confronto constant-time tramite hash SHA-256 + XOR byte-per-byte (compatibile Edge e Node). */
-async function timingSafeStringEqual(a: string, b: string): Promise<boolean> {
+export async function timingSafeStringEqual(a: string, b: string): Promise<boolean> {
   const enc = new TextEncoder();
   const [ha, hb] = await Promise.all([
     globalThis.crypto.subtle.digest("SHA-256", enc.encode(a)),

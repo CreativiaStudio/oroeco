@@ -13,11 +13,34 @@ interface EcommerceItem {
   quantity?: number;
 }
 
+const SESSION_ID_KEY = "oroeco_session_id_v1";
+
 function createEventId(prefix: string): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return `${prefix}_${crypto.randomUUID()}`;
   }
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function getOrCreateSessionId(): string {
+  if (typeof window === "undefined") return "srv";
+  try {
+    const existing = window.sessionStorage.getItem(SESSION_ID_KEY);
+    if (existing) return existing;
+    const nextId = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    window.sessionStorage.setItem(SESSION_ID_KEY, nextId);
+    return nextId;
+  } catch {
+    return "sess_ephemeral";
+  }
+}
+
+function detectDeviceType(): "mobile" | "tablet" | "desktop" {
+  if (typeof window === "undefined") return "desktop";
+  const w = window.innerWidth;
+  if (w > 0 && w < 768) return "mobile";
+  if (w >= 768 && w < 1024) return "tablet";
+  return "desktop";
 }
 
 function mapProductToItem(product: Product, quantity = 1): EcommerceItem {
@@ -75,10 +98,14 @@ async function sendServerEvent(
       eventName,
       eventId: eventId || createEventId(eventName),
       visitorId,
+      sessionId: getOrCreateSessionId(),
       consentId: consent?.consentId || null,
       consentCategories: consent?.categories || null,
       attribution,
-      payload,
+      payload: {
+        deviceType: detectDeviceType(),
+        ...payload,
+      },
       timestamp: new Date().toISOString(),
       url: window.location.href,
       referrer: document.referrer,
@@ -98,6 +125,22 @@ async function sendServerEvent(
   } catch {
     // Silent fail to avoid disrupting user experience
   }
+}
+
+/** Traccia visualizzazione pagina sullo storefront pubblico */
+export function trackPageView(pagePath: string) {
+  if (typeof window === "undefined") return;
+  if (!pagePath || pagePath.startsWith("/admin")) return;
+
+  const eventId = createEventId("page_view");
+  sendServerEvent(
+    "page_view",
+    {
+      pagePath,
+      title: typeof document !== "undefined" ? document.title.slice(0, 120) : "",
+    },
+    eventId,
+  );
 }
 
 /** Traccia visualizzazione lista prodotti (Catalog / Collection) */

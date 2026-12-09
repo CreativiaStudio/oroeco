@@ -59,7 +59,7 @@ export default async function ProductPage({ params }: ProductPageProps) {
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify(getProductPageSchema(product)),
+          __html: JSON.stringify(getProductPageSchema(product)).replace(/</g, "\\u003c"),
         }}
       />
       <nav

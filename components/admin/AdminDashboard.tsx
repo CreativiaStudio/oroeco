@@ -9,6 +9,7 @@ import {
   ArrowUpDown,
   BadgeCheck,
   Banknote,
+  BarChart3,
   Barcode,
   Boxes,
   Building2,
@@ -59,6 +60,7 @@ import { ProductInspectorModal } from "@/components/admin/ProductInspectorModal"
 import { JewelryLabelPrinterModal } from "@/components/admin/JewelryLabelPrinterModal";
 import { SupplierInvoiceStagingSection } from "@/components/admin/SupplierInvoiceStagingSection";
 import { AdminCrmSection } from "@/components/admin/AdminCrmSection";
+import { AdminAnalyticsSection } from "@/components/admin/AdminAnalyticsSection";
 import { AdminBillingConnectionSection } from "@/components/admin/AdminBillingConnectionSection";
 import { MediaLibrary } from "@/components/admin/MediaLibrary";
 import { getAllBrands, getAllProducts } from "@/lib/catalog";
@@ -81,6 +83,7 @@ import type { Product, ProductCategory } from "@/types/product";
 
 type AdminSection =
   | "overview"
+  | "analytics"
   | "inventory"
   | "media"
   | "invoices"
@@ -102,6 +105,12 @@ const SECTIONS: SectionDef[] = [
     label: "Panoramica & KPI",
     caption: "Stato gioielleria in tempo reale",
     icon: LayoutDashboard,
+  },
+  {
+    id: "analytics",
+    label: "Statistiche & Traffico",
+    caption: "Visite, funnel e carrelli abbandonati",
+    icon: BarChart3,
   },
   {
     id: "inventory",
@@ -2310,6 +2319,11 @@ export function AdminDashboard() {
                 </Card>
               </div>
             )}
+
+            {/* ============================================================
+                SEZIONE 1B — STATISTICHE & TRAFFICO
+                ============================================================ */}
+            {activeSection === "analytics" && <AdminAnalyticsSection />}
 
             {/* ============================================================
                 SEZIONE 6 — CRM CLIENTI
