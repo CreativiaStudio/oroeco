@@ -150,154 +150,7 @@ const EMPTY_APPOINTMENT: AppointmentForm = {
   reason: APPOINTMENT_REASONS[0],
 };
 
-const INITIAL_CONTACTS: Contact[] = [
-  {
-    id: 'crm-01',
-    firstName: 'Elena',
-    lastName: 'Ruocco',
-    phone: '+39 338 214 7788',
-    email: 'elena.ruocco@example.it',
-    channel: 'instore',
-    interest: 'Fedi nuziali oro bianco 18kt con incisione interna',
-    amount: 2480,
-    referente: 'Renato',
-    ringSize: '13',
-    recurrence: 'Anniversario 12 giugno',
-    vip: true,
-    notes: 'Coppia servita al banco cassa: incisione con data del matrimonio.',
-    purchases: [
-      { id: 'p-01', item: 'Fedi nuziali oro bianco 18kt', amount: 2480, date: '2026-10-18T11:20', channel: 'instore' },
-    ],
-    appointments: [
-      { id: 'a-01', date: '2026-10-11', time: '10:30', referente: 'Renato', reason: 'Fedi & Solitari', status: 'Completato' },
-    ],
-    createdAt: '2026-10-11T09:00',
-  },
-  {
-    id: 'crm-02',
-    firstName: 'Gennaro',
-    lastName: 'Esposito',
-    phone: '+39 333 908 4412',
-    email: 'gennaro.esposito@example.it',
-    channel: 'online',
-    interest: 'Orologio automatico acciaio 40mm',
-    amount: 1890,
-    vip: true,
-    notes: 'Ordine e-commerce con ritiro in gioielleria e regolazione bracciale.',
-    purchases: [
-      { id: 'p-02', item: 'Orologio automatico acciaio 40mm', amount: 1890, date: '2026-09-29T16:05', channel: 'online' },
-    ],
-    appointments: [],
-    createdAt: '2026-09-29T15:40',
-  },
-  {
-    id: 'crm-03',
-    firstName: 'Lucia',
-    lastName: 'Ferrara',
-    phone: '+39 347 552 6631',
-    email: 'lucia.ferrara@example.it',
-    channel: 'appointment',
-    interest: 'Solitario oro giallo con diamante taglio brillante',
-    amount: 0,
-    referente: 'Renato',
-    appointmentAt: '2026-11-20T10:30',
-    appointmentStatus: 'Confermato',
-    ringSize: '11',
-    notes: 'Prima visita in gioielleria per scelta del solitario.',
-    purchases: [],
-    appointments: [
-      { id: 'a-02', date: '2026-11-20', time: '10:30', referente: 'Renato', reason: 'Fedi & Solitari', status: 'Confermato' },
-    ],
-    createdAt: '2026-11-09T18:10',
-  },
-  {
-    id: 'crm-04',
-    firstName: 'Antonio',
-    lastName: 'Coppola',
-    phone: '+39 320 771 2098',
-    email: 'antonio.coppola@example.it',
-    channel: 'whatsapp',
-    interest: 'Lista Regalo — servizio posate in argento',
-    amount: 640,
-    notes: 'Richiesta lista regalo via WhatsApp, conferma della famiglia entro fine mese.',
-    purchases: [
-      { id: 'p-03', item: 'Servizio posate argento 24 pezzi', amount: 640, date: '2026-10-04T12:15', channel: 'whatsapp' },
-    ],
-    appointments: [],
-    createdAt: '2026-10-02T10:05',
-  },
-  {
-    id: 'crm-05',
-    firstName: 'Maria Rosaria',
-    lastName: 'Sessa',
-    phone: '+39 366 118 4477',
-    email: 'm.sessa@example.it',
-    channel: 'lab',
-    interest: 'Restauro catenina oro giallo e saldatura maglia',
-    amount: 180,
-    referente: 'Patrizia',
-    notes: 'Ritiro previsto in laboratorio, contatto telefonico al completamento.',
-    purchases: [
-      { id: 'p-04', item: 'Restauro catenina oro giallo', amount: 180, date: '2026-11-05T09:40', channel: 'lab' },
-    ],
-    appointments: [],
-    createdAt: '2026-11-05T09:30',
-  },
-  {
-    id: 'crm-06',
-    firstName: 'Ciro',
-    lastName: "D'Ambrosio",
-    phone: '+39 331 640 9922',
-    email: 'ciro.dambrosio@example.it',
-    channel: 'instore',
-    interest: 'Bracciale tennis oro rosa 18kt',
-    amount: 3150,
-    referente: 'Renato',
-    recurrence: 'Regalo anniversario 24 settembre',
-    vip: true,
-    notes: 'Cliente storico del banco, misura bracciale 17 cm.',
-    purchases: [
-      { id: 'p-05', item: 'Bracciale tennis oro rosa 18kt', amount: 3150, date: '2026-09-24T17:50', channel: 'instore' },
-    ],
-    appointments: [],
-    createdAt: '2026-09-24T17:20',
-  },
-  {
-    id: 'crm-07',
-    firstName: 'Federica',
-    lastName: 'Amato',
-    phone: '+39 351 224 8760',
-    email: 'federica.amato@example.it',
-    channel: 'online',
-    interest: 'Orecchini a cerchio oro giallo 18kt',
-    amount: 890,
-    notes: 'Acquisto e-commerce, spedizione assicurata in provincia di Salerno.',
-    purchases: [
-      { id: 'p-06', item: 'Orecchini a cerchio oro giallo 18kt', amount: 890, date: '2026-11-02T20:10', channel: 'online' },
-    ],
-    appointments: [],
-    createdAt: '2026-11-02T19:55',
-  },
-  {
-    id: 'crm-08',
-    firstName: 'Pasquale',
-    lastName: 'Vitiello',
-    phone: '+39 329 445 1177',
-    email: 'pasquale.vitiello@example.it',
-    channel: 'appointment',
-    interest: 'Orologeria classica con cinturino in pelle',
-    amount: 0,
-    referente: 'Zia',
-    appointmentAt: '2026-11-25T17:00',
-    appointmentStatus: 'In attesa',
-    notes: 'Valutazione di un orologio di famiglia in permuta.',
-    purchases: [],
-    appointments: [
-      { id: 'a-03', date: '2026-11-25', time: '17:00', referente: 'Zia', reason: 'Alta Orologeria', status: 'In attesa' },
-    ],
-    createdAt: '2026-11-12T11:25',
-  },
-];
+const INITIAL_CONTACTS: Contact[] = [];
 
 function asRecords(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value)
@@ -340,7 +193,13 @@ function waLink(phone: string): string {
 
 function normalizeContacts(list: Contact[]): Contact[] {
   return list
-    .filter((contact) => contact && typeof contact === 'object')
+    .filter((contact) => {
+      if (!contact || typeof contact !== 'object') return false;
+      // Rimuove automaticamente eventuali contatti dimostrativi storici salvati in localStorage
+      if (/^crm-0[1-8]$/.test(String(contact.id || ''))) return false;
+      if (/@example\.it$/i.test(String(contact.email || '').trim())) return false;
+      return true;
+    })
     .map((contact) => ({
       ...contact,
       purchases: Array.isArray(contact.purchases) ? contact.purchases : [],
@@ -352,14 +211,17 @@ function normalizeContacts(list: Contact[]): Contact[] {
 function mergeApiContacts(current: Contact[], payload: unknown): Contact[] {
   const root = (payload ?? {}) as Record<string, unknown>;
   const merged = [...current];
-  const seen = new Set(
+  const seenIds = new Set(merged.map((c) => c.id));
+  const seenKeys = new Set(
     current.map((contact) => `${contact.phone}${contact.email}`.toLowerCase()).filter((key) => key.length > 0),
   );
 
   const push = (contact: Contact) => {
+    if (seenIds.has(contact.id)) return;
     const key = `${contact.phone}${contact.email}`.toLowerCase();
-    if (!key || seen.has(key)) return;
-    seen.add(key);
+    if (key && seenKeys.has(key)) return;
+    seenIds.add(contact.id);
+    if (key) seenKeys.add(key);
     merged.push(contact);
   };
 
@@ -461,7 +323,7 @@ export function AdminCrmSection() {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed: unknown = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           setContacts(normalizeContacts(parsed as Contact[]));
         }
       }

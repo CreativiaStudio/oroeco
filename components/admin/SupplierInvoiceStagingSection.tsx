@@ -5,12 +5,10 @@ import {
   AlertCircle,
   BadgeCheck,
   Check,
-  FileCode2,
   Loader2,
   ShieldCheck,
   Upload,
 } from "lucide-react";
-import { SAMPLE_FATTURAPA_XML } from "@/lib/fatturaPaParser";
 import { formatPrice } from "@/lib/utils";
 import type { ProductCategory } from "@/types/product";
 
@@ -213,15 +211,6 @@ export function SupplierInvoiceStagingSection({
                 className="sr-only"
               />
             </label>
-            <button
-              type="button"
-              onClick={() => void stageXmlContent(SAMPLE_FATTURAPA_XML)}
-              disabled={staging}
-              className="inline-flex items-center gap-1.5 rounded-sm border border-[#E5E0D5] bg-white px-3 py-2.5 text-[0.68rem] font-semibold uppercase tracking-[0.1em] text-ink hover:border-[#C5A059] cursor-pointer"
-            >
-              <FileCode2 className="h-4 w-4 text-[#C5A059]" />
-              Prova con XML Test
-            </button>
           </div>
         </div>
 

@@ -109,9 +109,9 @@ export function AuraReceiptModal({
                 Batti Scontrino Fiscale · Axon Micrelec Aura RT
               </h2>
               <div className="flex items-center gap-2 text-xs text-gold-soft">
-                <span className="inline-flex items-center gap-1">
-                  <Wifi className="h-3.5 w-3.5 text-green-400" />
-                  LAN 192.168.1.150:9100 (Axon FPID Pro online)
+                <span className="inline-flex items-center gap-1.5 text-white/75">
+                  <Wifi className="h-3.5 w-3.5 text-slate-400" />
+                  Cassa Aura RT non connessa · registrazione interna su Database
                 </span>
                 <span>·</span>
                 <span>Operatore: <strong>{operator}</strong></span>

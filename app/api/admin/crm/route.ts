@@ -113,13 +113,74 @@ export async function GET(req: Request) {
   }
 
   try {
-    const { data, error } = await client
-      .from("oroeco_sales")
-      .select("*")
-      .order("created_at", { ascending: false })
+    const { data: orderLogs } = await client
+      .from("oroeco_audit_log")
+      .select("details, created_at")
+      .eq("category", "ORDER")
+      .eq("action", "ORDER_STATUS_UPDATED")
+      .order("created_at", { ascending: true })
       .limit(500);
-    if (error) throw error;
-    if (data) sales.push(...data);
+
+    const shippingStatusBySaleId = new Map<string, string>();
+    for (const log of orderLogs || []) {
+      const det = (log?.details ?? {}) as Record<string, unknown>;
+      if (typeof det.saleId === "string" && typeof det.status === "string") {
+        shippingStatusBySaleId.set(det.saleId, det.status);
+      }
+    }
+
+    const customersById = new Map<string, Record<string, unknown>>();
+    for (const c of customers) {
+      if (typeof c.id === "string") customersById.set(c.id, c);
+    }
+
+    const [{ data: salesData, error: salesErr }, { data: saleItemsData }] = await Promise.all([
+      client
+        .from("oroeco_sales")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(500),
+      client
+        .from("oroeco_sale_items")
+        .select("sale_id, product_name, quantity")
+        .limit(2000),
+    ]);
+
+    if (salesErr) throw salesErr;
+
+    const itemStatsBySaleId = new Map<string, { count: number; names: string[] }>();
+    for (const item of saleItemsData || []) {
+      const sid = String(item.sale_id || "");
+      if (!sid) continue;
+      const cur = itemStatsBySaleId.get(sid) || { count: 0, names: [] };
+      cur.count += Number(item.quantity || 0);
+      if (item.product_name && cur.names.length < 3) cur.names.push(String(item.product_name));
+      itemStatsBySaleId.set(sid, cur);
+    }
+
+    for (const row of salesData || []) {
+      const cust =
+        typeof row.customer_id === "string" ? customersById.get(row.customer_id) : undefined;
+      const itemStats = itemStatsBySaleId.get(String(row.id));
+      const customerName = cust
+        ? [cust.company_name, cust.first_name, cust.last_name]
+            .filter((x) => typeof x === "string" && x.trim())
+            .join(" ") || String(row.operator_name || "Cliente")
+        : String(row.operator_name || "Cliente");
+      sales.push({
+        ...row,
+        customer_name: customerName,
+        customer_city: cust?.city ? String(cust.city) : "",
+        customer_phone: cust?.phone ? String(cust.phone) : "",
+        customer_email: cust?.email ? String(cust.email) : "",
+        customer_sdi: cust?.sdi_code ? String(cust.sdi_code) : "",
+        items_count: itemStats?.count ?? 1,
+        product_name: itemStats?.names.join(", ") || "",
+        shipping_status:
+          shippingStatusBySaleId.get(String(row.id)) ||
+          (row.payment_method === "online" ? "Da Spedire" : "Ritiro in Gioielleria"),
+      });
+    }
   } catch (error) {
     console.error("[API Admin CRM GET] Lettura oroeco_sales fallita:", error);
   }
@@ -192,6 +253,35 @@ export async function POST(req: Request) {
       action: "APPOINTMENT_STATUS_UPDATED",
       operator: session.operator,
       details: { id: bookingId, status: nextStatus },
+    });
+    if (error) {
+      return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    }
+    return NextResponse.json({ ok: true, saved: "cloud", status: nextStatus });
+  }
+
+  if (body.action === "update_order_status") {
+    const saleId = cleanText(body.saleId);
+    const nextStatus = cleanText(body.status);
+    if (
+      !saleId ||
+      (nextStatus !== "Da Spedire" &&
+        nextStatus !== "Ritiro in Gioielleria" &&
+        nextStatus !== "Consegnato")
+    ) {
+      return NextResponse.json(
+        { ok: false, error: "saleId e stato ordine valido obbligatori" },
+        { status: 400 },
+      );
+    }
+    if (!client) {
+      return NextResponse.json({ ok: true, saved: "local", status: nextStatus });
+    }
+    const { error } = await client.from("oroeco_audit_log").insert({
+      category: "ORDER",
+      action: "ORDER_STATUS_UPDATED",
+      operator: session.operator,
+      details: { saleId, status: nextStatus },
     });
     if (error) {
       return NextResponse.json({ ok: false, error: error.message }, { status: 500 });

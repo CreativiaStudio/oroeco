@@ -69,7 +69,7 @@ const SDI_CHANNEL_OPTIONS = [
 
 const DEFAULT_SDI_CONFIG: SdiChannelConfig = {
   channel: "Aruba PEC / Fatturazione Elettronica",
-  passiveHubCode: "KRRH6B9",
+  passiveHubCode: "",
   webhookEndpoint: "/api/sdi/webhook",
   apiToken: "",
   sectionalCounter: "FATT-2026",
@@ -78,7 +78,7 @@ const DEFAULT_SDI_CONFIG: SdiChannelConfig = {
 const DEFAULT_AURA_CONFIG: AuraLanConfig = {
   ip: "192.168.1.150",
   port: "9100",
-  serial: "99MEY012480",
+  serial: "",
   timeout: "3000",
 };
 
@@ -414,13 +414,6 @@ export function AdminBillingConnectionSection({
     processScan(code);
   };
 
-  const simulateBarcodeShot = () => {
-    const product = getAllProducts()[0];
-    if (!product) return;
-    playPosBeep(1450, 0.08);
-    processScan(product.barcode);
-  };
-
   return (
     <div className="space-y-6">
       {/* Intestazione operativa */}
@@ -582,7 +575,7 @@ export function AdminBillingConnectionSection({
                 maxLength={7}
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="KRRH6B9"
+                placeholder="es. 0000000"
                 className="h-10 w-full rounded-sm border border-[#DEDEDE] bg-white px-3 font-mono text-sm uppercase tracking-[0.12em] text-[#020202] outline-none transition focus:border-[#9A7D43] focus:ring-2 focus:ring-[#9A7D43]/15"
               />
               <span className="mt-1 block text-[0.66rem] text-[#4E423E]">
@@ -689,12 +682,11 @@ export function AdminBillingConnectionSection({
                 <PlugZap className="h-4 w-4" />
               )}
               {sdiStatus === "testing"
-                ? "Collaudo canale SDI in corso…"
-                : "Testa Connessione SDI & Genera XML FatturaPA di Prova"}
+                ? "Verifica parametri SDI in corso…"
+                : "Verifica Parametri SDI & Anteprima XML FPR12"}
             </button>
             <span className="text-[0.66rem] text-[#4E423E]">
-              Il collaudo usa la prima referenza reale del catalogo e una controparte aziendale
-              sintetica di prova.
+              Validazione locale del formato parametri prima del collegamento all&apos;intermediario.
             </span>
           </div>
 
@@ -719,7 +711,7 @@ export function AdminBillingConnectionSection({
               <div className="flex flex-wrap items-center gap-2 rounded-sm border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
                 <CheckCircle2 className="h-4 w-4" />
                 <span className="font-semibold">
-                  Connessione SDI validata · Tracciato FPR12 generato correttamente
+                  Parametri SDI validi · Anteprima tracciato FPR12 generata (non trasmessa)
                 </span>
                 <span className="ml-auto font-mono text-xs">
                   {sdiConfig.channel} · {sdiConfig.webhookEndpoint}
@@ -806,9 +798,9 @@ export function AdminBillingConnectionSection({
               </p>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DEDEDE] bg-[#F7F3EC] px-3 py-1 text-[0.62rem] font-semibold uppercase tracking-[0.14em] text-[#4E423E]">
-            <Network className="h-3.5 w-3.5 text-[#9A7D43]" />
-            Socket TCP
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-[0.62rem] font-semibold uppercase tracking-[0.14em] text-slate-600">
+            <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+            Non connessa (predisposizione LAN)
           </span>
         </div>
 
@@ -956,8 +948,8 @@ export function AdminBillingConnectionSection({
                 <Printer className="h-4 w-4" />
               )}
               {auraStatus === "testing"
-                ? "Ping socket Aura RT in corso…"
-                : "Test Ping Cassa Aura RT & Simula Scontrino di Prova"}
+                ? "Verifica parametri Aura RT in corso…"
+                : "Verifica Parametri & Anteprima Comandi Ditron"}
             </button>
 
             {onOpenCassa && (
@@ -977,7 +969,7 @@ export function AdminBillingConnectionSection({
               <div className="flex flex-wrap items-center gap-2 rounded-sm border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
                 <BadgeCheck className="h-4 w-4" />
                 <span className="font-semibold">
-                  Canale verificato in simulazione locale · configurazione socket valida
+                  Parametri socket formalmente validi · Cassa fisica non ancora collegata in rete
                 </span>
                 <span className="ml-auto font-mono text-xs">
                   {auraConfig.ip}:{auraConfig.port} · RT {auraConfig.serial} · timeout{" "}
@@ -1041,14 +1033,14 @@ export function AdminBillingConnectionSection({
               </p>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[0.6rem] font-semibold uppercase tracking-[0.12em] text-emerald-800">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-600" />
-            Pistola Barcode USB/BT: Pronta e Intercettata (Capture Phase HID)
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DEDEDE] bg-[#F7F3EC] px-3 py-1 text-[0.6rem] font-semibold uppercase tracking-[0.12em] text-[#4E423E]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#9A7D43]" />
+            Listener tastiera HID pronto · in attesa scansione
           </span>
         </div>
 
         <div className="space-y-5 p-5">
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid gap-3">
             <form onSubmit={handleManualSubmit} className="flex items-end gap-2">
               <label className="block flex-1">
                 <span className="mb-1.5 block text-[0.62rem] font-semibold uppercase tracking-[0.18em] text-[#4E423E]">
@@ -1060,7 +1052,7 @@ export function AdminBillingConnectionSection({
                   onChange={(event) => setManualCode(event.target.value)}
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder={`Es. ${getAllProducts()[0]?.barcode ?? "8054112300017"}`}
+                  placeholder="Inserisci o spara un codice EAN-13 / SKU…"
                   className="h-10 w-full rounded-sm border border-[#DEDEDE] bg-white px-3 font-mono text-sm text-[#020202] outline-none transition focus:border-[#9A7D43] focus:ring-2 focus:ring-[#9A7D43]/15"
                 />
               </label>
@@ -1073,17 +1065,6 @@ export function AdminBillingConnectionSection({
                 Leggi Codice
               </button>
             </form>
-
-            <div className="flex items-end justify-start md:justify-end">
-              <button
-                type="button"
-                onClick={simulateBarcodeShot}
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-sm bg-[#020202] px-5 text-[0.66rem] font-semibold uppercase tracking-[0.14em] text-white transition hover:bg-[#9A7D43]"
-              >
-                <SparkleShot />
-                Simula Sparo Pistola (EAN-13 Gioielleria)
-              </button>
-            </div>
           </div>
 
           {/* Esito ultima lettura */}
@@ -1106,8 +1087,8 @@ export function AdminBillingConnectionSection({
 
             {!lastScannedCode && (
               <p className="mt-3 text-sm text-[#4E423E]">
-                Nessuna lettura registrata. Sparare con la pistola fisica oppure usare il
-                pulsante di simulazione per riconoscere il primo gioiello del catalogo.
+                Nessuna lettura registrata in questa sessione. Spara con la pistola fisica oppure
+                digita un codice articolo/EAN qui sopra.
               </p>
             )}
 
@@ -1225,15 +1206,5 @@ export function AdminBillingConnectionSection({
         </div>
       </section>
     </div>
-  );
-}
-
-/** Piccola icona ottica dedicata al pulsante di simulazione. */
-function SparkleShot() {
-  return (
-    <span className="relative inline-flex h-4 w-4 items-center justify-center">
-      <ScanBarcode className="h-4 w-4" />
-      <span className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-[#9A7D43]" />
-    </span>
   );
 }

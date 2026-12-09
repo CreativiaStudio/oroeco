@@ -61,7 +61,7 @@ import { SupplierInvoiceStagingSection } from "@/components/admin/SupplierInvoic
 import { AdminCrmSection } from "@/components/admin/AdminCrmSection";
 import { AdminBillingConnectionSection } from "@/components/admin/AdminBillingConnectionSection";
 import { MediaLibrary } from "@/components/admin/MediaLibrary";
-import { findProductByCode, getAllBrands, getAllProducts } from "@/lib/catalog";
+import { getAllBrands, getAllProducts } from "@/lib/catalog";
 import { cn, formatPrice } from "@/lib/utils";
 import { getProductVariants, hasProductVariants } from "@/lib/variants";
 import { useInventoryStore } from "@/store/useInventoryStore";
@@ -204,168 +204,45 @@ const MOVEMENT_META: Record<
 };
 
 /* --------------------------------------------------------------------------
-   Tipi dati dimostrativi per fatture e ordini (coerenti col futuro Supabase)
+   Tipi dati reali caricati dal database per fatture e ordini
    -------------------------------------------------------------------------- */
 
-interface PassiveInvoice {
+interface RealPassiveInvoice {
+  id: string;
   docNumber: string;
   supplier: string;
-  vatId: string;
+  brand: string;
   date: string;
-  taxable: number;
-  status: "Pagata" | "In Scadenza";
+  updatedExistingCount: number;
+  insertedNewCount: number;
+  totalUnitsAdded: number;
+  operator: string;
 }
 
-interface ActiveInvoice {
+interface RealActiveInvoice {
+  id: string;
   number: string;
   date: string;
   customer: string;
   recipient: string;
   total: number;
-  sdiStatus: "Consegnata" | "In Trasmissione";
+  sdiStatus: string;
 }
 
 type OrderStatus = "Da Spedire" | "Ritiro in Gioielleria" | "Consegnato";
 
-interface DemoOrder {
+interface RealOrder {
   id: string;
+  saleNumber: string;
   date: string;
   customer: string;
   city: string;
   amount: number;
   items: number;
+  productSummary: string;
   status: OrderStatus;
-  fulfillment: string;
-  tracking: string;
+  paymentMethod: string;
 }
-
-const PASSIVE_INVOICES: PassiveInvoice[] = [
-  {
-    docNumber: "FPR-2026-0184",
-    supplier: "Unoaerre S.p.A.",
-    vatId: "IT00723110010",
-    date: "10/03/2026",
-    taxable: 4820,
-    status: "Pagata",
-  },
-  {
-    docNumber: "FPR-2026-0179",
-    supplier: "Bulova Italia S.r.l.",
-    vatId: "IT04511220962",
-    date: "06/03/2026",
-    taxable: 3210,
-    status: "In Scadenza",
-  },
-  {
-    docNumber: "FPR-2026-0171",
-    supplier: "Locman S.p.A.",
-    vatId: "IT01584700499",
-    date: "28/02/2026",
-    taxable: 5640,
-    status: "Pagata",
-  },
-  {
-    docNumber: "FPR-2026-0163",
-    supplier: "Stroili Oro S.p.A.",
-    vatId: "IT03162510280",
-    date: "21/02/2026",
-    taxable: 1875,
-    status: "In Scadenza",
-  },
-];
-
-const ACTIVE_INVOICES: ActiveInvoice[] = [
-  {
-    number: "FT-2026-0091",
-    date: "11/03/2026",
-    customer: "Giulia Ferrara",
-    recipient: "0000000",
-    total: 2480,
-    sdiStatus: "Consegnata",
-  },
-  {
-    number: "FT-2026-0090",
-    date: "10/03/2026",
-    customer: "Martina Esposito",
-    recipient: "M5UXCR1",
-    total: 1290,
-    sdiStatus: "Consegnata",
-  },
-  {
-    number: "FT-2026-0089",
-    date: "09/03/2026",
-    customer: "Cerimonia & Eventi S.r.l.",
-    recipient: "7X9K2L1",
-    total: 3150,
-    sdiStatus: "In Trasmissione",
-  },
-  {
-    number: "FT-2026-0088",
-    date: "08/03/2026",
-    customer: "Luca De Luca",
-    recipient: "0000000",
-    total: 690,
-    sdiStatus: "Consegnata",
-  },
-];
-
-const INITIAL_ORDERS: DemoOrder[] = [
-  {
-    id: "ORD-2026-1043",
-    date: "11/03/2026 18:42",
-    customer: "Giulia Ferrara",
-    city: "Salerno (SA)",
-    amount: 2480,
-    items: 1,
-    status: "Da Spedire",
-    fulfillment: "Corriere Portavalori Assicurato · Ferrari Group",
-    tracking: "FRR-IT-884210",
-  },
-  {
-    id: "ORD-2026-1042",
-    date: "11/03/2026 16:05",
-    customer: "Antonio Russo",
-    city: "San Marzano sul Sarno (SA)",
-    amount: 540,
-    items: 2,
-    status: "Ritiro in Gioielleria",
-    fulfillment: "Ritiro in sede · Via Filippo Turati, n. 30",
-    tracking: "—",
-  },
-  {
-    id: "ORD-2026-1041",
-    date: "10/03/2026 11:20",
-    customer: "Martina Esposito",
-    city: "Roma (RM)",
-    amount: 1290,
-    items: 1,
-    status: "Consegnato",
-    fulfillment: "Corriere Portavalori Assicurato · Brinks Italia",
-    tracking: "BRK-IT-556039",
-  },
-  {
-    id: "ORD-2026-1040",
-    date: "09/03/2026 09:14",
-    customer: "Luca De Luca",
-    city: "Nocera Inferiore (SA)",
-    amount: 690,
-    items: 1,
-    status: "Da Spedire",
-    fulfillment: "Corriere Portavalori Assicurato · Ferrari Group",
-    tracking: "FRR-IT-884166",
-  },
-  {
-    id: "ORD-2026-1039",
-    date: "08/03/2026 15:33",
-    customer: "Sara Amato",
-    city: "Cava de' Tirreni (SA)",
-    amount: 1890,
-    items: 2,
-    status: "Consegnato",
-    fulfillment: "Corriere Portavalori Assicurato · Brinks Italia",
-    tracking: "BRK-IT-555902",
-  },
-];
 
 /* --------------------------------------------------------------------------
    Utility di formattazione
@@ -481,23 +358,23 @@ function KpiCard({
 function StockBadge({ quantity }: { quantity: number }) {
   if (quantity <= 0) {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-2.5 py-1 text-[0.65rem] font-bold uppercase tracking-wider text-red-700">
-        <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
+      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[0.58rem] font-bold uppercase tracking-wider text-red-700">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500" />
         Esaurito
       </span>
     );
   }
   if (quantity === 1) {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[0.65rem] font-bold uppercase tracking-wider text-amber-700">
-        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-        Ultimo Pezzo
+      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[0.58rem] font-bold uppercase tracking-wider text-amber-700">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+        Ultimo Pz
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[0.65rem] font-bold uppercase tracking-wider text-emerald-700">
-      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+    <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[0.58rem] font-bold uppercase tracking-wider text-emerald-700">
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
       Disponibile
     </span>
   );
@@ -519,7 +396,14 @@ function MovementBadge({ type }: { type: InventoryMovementType }) {
   );
 }
 
-function LiveDot({ tone = "green" }: { tone?: "green" | "amber" }) {
+function LiveDot({ tone = "green" }: { tone?: "green" | "amber" | "offline" }) {
+  if (tone === "offline") {
+    return (
+      <span className="relative flex h-2 w-2">
+        <span className="relative inline-flex h-2 w-2 rounded-full bg-slate-400" />
+      </span>
+    );
+  }
   return (
     <span className="relative flex h-2 w-2">
       <span
@@ -556,32 +440,25 @@ export function AdminDashboard() {
   const [activeSection, setActiveSection] = useState<AdminSection>("overview");
   const [mounted, setMounted] = useState(false);
 
-  // Store giacenze locale (Zustand persist · localStorage, nessun DB esterno)
+  // Store giacenze locale usato solo per eventuale fallback di emergenza
   const stocks = useInventoryStore((state) => state.stocks);
-  const transactions = useInventoryStore((state) => state.transactions);
-  const restock = useInventoryStore((state) => state.restock);
-  const depleteStock = useInventoryStore((state) => state.depleteStock);
-  const resetToCatalog = useInventoryStore((state) => state.resetToCatalog);
 
   useEffect(() => setMounted(true), []);
 
-  // Dati deterministici da catalogo locale
+  // Dati deterministici da catalogo locale (usato solo se DB irraggiungibile)
   const products = useMemo(() => getAllProducts(), []);
   const brands = useMemo(() => getAllBrands(), []);
 
-  // Prodotti & movimenti reali da Supabase + Workflow Approvazioni Renato
+  // Prodotti & movimenti reali dal Database + Workflow Approvazioni Renato
   const [dbProducts, setDbProducts] = useState<Product[]>([]);
   const [dbTransactions, setDbTransactions] = useState<InventoryTransaction[]>([]);
   const [hasLoadedDbTransactions, setHasLoadedDbTransactions] = useState(false);
   const [loadingDb, setLoadingDb] = useState(false);
 
-  // Valori "live" solo dopo l'idratazione: SSR e primo render client coincidono.
   const liveStocks = mounted ? stocks : null;
   const liveTransactions: InventoryTransaction[] = hasLoadedDbTransactions
     ? dbTransactions
-    : mounted
-      ? transactions
-      : [];
+    : [];
   const [approvalTab, setApprovalTab] = useState<"all" | "online" | "cassa_only">("all");
   const [approvingIds, setApprovingIds] = useState<string[]>([]);
   const [stockUpdatingIds, setStockUpdatingIds] = useState<string[]>([]);
@@ -1119,35 +996,100 @@ export function AdminDashboard() {
     }
   };
 
-  const handleResetInventory = () => {
-    resetToCatalog();
-    showInventoryNotice(
-      "Scorte ripristinate ai valori iniziali del catalogo ORO&CO.",
-    );
-  };
+  /* -------------------------- Sezione: Fatture & Ordini Reali --------------- */
 
-  /* -------------------------- Sezione: Fatture ---------------------------- */
-
-  const [supplierBanner, setSupplierBanner] = useState<string | null>(null);
-
-  const simulateSupplierInvoice = () => {
-    const pointLight = findProductByCode("8054112300048"); // Unoaerre · ORC-CO-001
-    const bangle = findProductByCode("8054112300116"); // Unoaerre · ORC-BR-002
-
-    if (!pointLight || !bangle) return;
-
-    restock(pointLight.barcode, 2, "Fattura Unoaerre FPR-2026-0184", "Renato");
-    restock(bangle.barcode, 1, "Fattura Unoaerre FPR-2026-0184", "Renato");
-
-    setSupplierBanner(
-      "Fattura Unoaerre FPR-2026-0184 acquisita: +3 pz caricati a magazzino su 2 articoli (Punto Luce Diamante e Bracciale Rigido). Giacenze aggiornate.",
-    );
-  };
-
-  /* -------------------------- Sezione: Ordini ----------------------------- */
-
-  const [orders, setOrders] = useState<DemoOrder[]>(INITIAL_ORDERS);
+  const [passiveInvoices, setPassiveInvoices] = useState<RealPassiveInvoice[]>([]);
+  const [activeInvoices, setActiveInvoices] = useState<RealActiveInvoice[]>([]);
+  const [orders, setOrders] = useState<RealOrder[]>([]);
+  const [orderNotice, setOrderNotice] = useState<string | null>(null);
   const [orderFilter, setOrderFilter] = useState<"Tutti" | OrderStatus>("Tutti");
+
+  const loadOpsData = async () => {
+    try {
+      const [invRes, crmRes] = await Promise.all([
+        fetch("/api/admin/invoices", { cache: "no-store" }),
+        fetch("/api/admin/crm", { cache: "no-store" }),
+      ]);
+
+      if (invRes.ok) {
+        const invData = await invRes.json().catch(() => ({}));
+        const history = Array.isArray(invData?.history) ? invData.history : [];
+        setPassiveInvoices(
+          history.map((h: any) => {
+            const d = h?.details || {};
+            return {
+              id: String(h.id),
+              docNumber: String(d.invoiceNumber || "—"),
+              supplier: String(d.supplierName || "Fornitore"),
+              brand: String(d.brandName || "—"),
+              date: formatDateTime(String(h.created_at || "")),
+              updatedExistingCount: Number(d.updatedExistingCount || 0),
+              insertedNewCount: Number(d.insertedNewCount || 0),
+              totalUnitsAdded: Number(d.totalUnitsAdded || 0),
+              operator: String(h.operator || "Renato"),
+            };
+          }),
+        );
+      }
+
+      if (crmRes.ok) {
+        const crmData = await crmRes.json().catch(() => ({}));
+        const sales = Array.isArray(crmData?.sales) ? crmData.sales : [];
+
+        setActiveInvoices(
+          sales
+            .filter((s: any) => s.sale_type === "fattura_sdi" || Boolean(s.sdi_identifier))
+            .map((s: any) => ({
+              id: String(s.id),
+              number: String(s.sdi_identifier || s.sale_number || "—"),
+              date: formatDateTime(String(s.created_at || "")),
+              customer: String(s.customer_name || s.operator_name || "Cliente"),
+              recipient: String(s.customer_sdi || "0000000"),
+              total: Number(s.total_amount || 0),
+              sdiStatus:
+                s.sdi_status === "accepted"
+                  ? "Accettata"
+                  : s.sdi_status === "sent"
+                    ? "Trasmessa"
+                    : s.sdi_status === "rejected"
+                      ? "Scartata"
+                      : "In attesa invio",
+            })),
+        );
+
+        setOrders(
+          sales
+            .filter(
+              (s: any) =>
+                s.payment_method === "online" ||
+                String(s.sale_number || "").startsWith("WEB-"),
+            )
+            .map((s: any) => ({
+              id: String(s.id),
+              saleNumber: String(s.sale_number || s.id),
+              date: formatDateTime(String(s.created_at || "")),
+              customer: String(s.customer_name || "Cliente E-Commerce"),
+              city: String(s.customer_city || "—"),
+              amount: Number(s.total_amount || 0),
+              items: Number(s.items_count || 1),
+              productSummary: String(s.product_name || ""),
+              status:
+                s.shipping_status === "Consegnato" ||
+                s.shipping_status === "Ritiro in Gioielleria"
+                  ? s.shipping_status
+                  : "Da Spedire",
+              paymentMethod: String(s.payment_method || "online"),
+            })),
+        );
+      }
+    } catch {
+      // Silenzioso se API temporaneamente non disponibile
+    }
+  };
+
+  useEffect(() => {
+    void loadOpsData();
+  }, []);
 
   const orderFilters: ("Tutti" | OrderStatus)[] = [
     "Tutti",
@@ -1164,12 +1106,32 @@ export function AdminDashboard() {
     [orders, orderFilter],
   );
 
-  const updateOrderStatus = (orderId: string, status: OrderStatus) => {
+  const updateOrderStatus = async (orderId: string, status: OrderStatus) => {
+    const prevOrders = orders;
     setOrders((current) =>
       current.map((order) =>
         order.id === orderId ? { ...order, status } : order,
       ),
     );
+    try {
+      const res = await fetch("/api/admin/crm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update_order_status",
+          saleId: orderId,
+          status,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      setOrderNotice(`Stato ordine aggiornato su "${status}" sul database.`);
+    } catch {
+      setOrders(prevOrders);
+      setOrderNotice("Impossibile aggiornare lo stato dell'ordine sul database.");
+    }
   };
 
   /* -------------------------- Sezione: Audit ------------------------------ */
@@ -1192,7 +1154,7 @@ export function AdminDashboard() {
         {/* ================================================================
             SIDEBAR DI NAVIGAZIONE — BLU ORO&CO #012236 · ACCENTI ORO #C5A059
             ================================================================ */}
-        <aside className="sticky top-0 hidden h-screen w-72 shrink-0 flex-col justify-between bg-[#012236] lg:flex">
+        <aside className="sticky top-0 hidden h-screen w-60 xl:w-64 shrink-0 flex-col justify-between bg-[#012236] lg:flex">
           <div>
             <div className="border-b border-white/10 bg-[#011929]/80 px-6 py-6">
               <Logo variant="wordmark" tone="light" className="h-10 w-auto" />
@@ -1253,10 +1215,17 @@ export function AdminDashboard() {
             </nav>
           </div>
 
-          <div className="border-t border-white/10 bg-[#011929]/80 px-6 py-5">
+          <div className="border-t border-white/10 bg-[#011929]/80 px-5 py-4">
             <div className="flex items-center gap-2 text-[0.62rem] uppercase tracking-[0.14em] text-white/80">
-              <Database className="h-3.5 w-3.5 text-emerald-400" />
-              Database Dedicato Attivo
+              <Database
+                className={cn(
+                  "h-3.5 w-3.5",
+                  dbProducts.length > 0 && !inventoryError ? "text-emerald-400" : "text-amber-400",
+                )}
+              />
+              {dbProducts.length > 0 && !inventoryError
+                ? "Database Dedicato Attivo"
+                : "Verifica Database..."}
             </div>
             <p className="mt-1.5 text-[0.62rem] leading-relaxed text-white/50">
               Connessione database dedicato Oroeco. Keepalive giornaliero attivo.
@@ -1270,7 +1239,7 @@ export function AdminDashboard() {
         <div className="flex min-w-0 flex-1 flex-col">
           {/* TOPBAR OPERATIVA */}
           <header className="sticky top-0 z-30 border-b border-[#011929] bg-[#012236] text-white">
-            <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3 md:px-6 lg:flex-nowrap">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3 md:px-5 xl:px-6 lg:flex-nowrap">
               <div className="flex min-w-0 shrink-0 items-center gap-3">
                 <Logo variant="wordmark" tone="light" className="h-8 w-auto lg:hidden" />
                 <div className="min-w-0">
@@ -1285,23 +1254,25 @@ export function AdminDashboard() {
 
               <div className="flex flex-wrap items-center justify-end gap-1.5 lg:flex-nowrap">
                 <span
-                  title="Cassa Axon Aura RT: Online (192.168.1.150:9100)"
-                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border border-white/15 bg-white/5 px-2.5 py-1.5 text-[0.64rem] text-white/85"
+                  title="Cassa Fiscale Axon Aura RT non ancora connessa in rete"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border border-white/15 bg-white/5 px-2.5 py-1.5 text-[0.64rem] text-white/65"
                 >
-                  <LiveDot tone="green" />
-                  <span>
-                    Cassa Axon Aura RT: Online
-                    <span className="hidden 2xl:inline"> (192.168.1.150:9100)</span>
-                  </span>
+                  <LiveDot tone="offline" />
+                  <span>Cassa Aura RT: Non connessa</span>
                 </span>
                 <span
-                  title="Database Cloud: Connesso (Oroeco)"
+                  title={
+                    dbProducts.length > 0 && !inventoryError
+                      ? "Database Dedicato Oroeco connesso"
+                      : "Connessione al database in verifica"
+                  }
                   className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border border-white/15 bg-white/5 px-2.5 py-1.5 text-[0.64rem] text-white/85"
                 >
-                  <LiveDot tone="green" />
+                  <LiveDot tone={dbProducts.length > 0 && !inventoryError ? "green" : "amber"} />
                   <span>
-                    Database: Connesso
-                    <span className="hidden 2xl:inline"> (Oroeco)</span>
+                    {dbProducts.length > 0 && !inventoryError
+                      ? "Database: Connesso"
+                      : "Database: Verifica..."}
                   </span>
                 </span>
                 <Link
@@ -1364,7 +1335,7 @@ export function AdminDashboard() {
             </nav>
           </header>
 
-          <main className="flex-1 px-4 py-6 md:px-8 md:py-8">
+          <main className="flex-1 px-4 py-5 md:px-5 xl:px-6">
             {/* ============================================================
                 SEZIONE 1 — PANORAMICA & KPI
                 ============================================================ */}
@@ -1372,11 +1343,11 @@ export function AdminDashboard() {
               <div className="space-y-6">
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                   <KpiCard
-                    label="Valore Magazzino a Listino"
+                    label="Valore Magazzino (Listino Vendita)"
                     value={formatPrice(kpi.totalValue)}
-                    hint="Somma di prezzo listino × giacenza su tutto il catalogo"
+                    hint="Prezzo di vendita al pubblico (IVA inclusa) × giacenza reale"
                     icon={Coins}
-                    trend="Prezzi IVA inclusa"
+                    trend={`${onlineCount} online · ${cassaOnlyCount} Solo Cassa`}
                   />
                   <KpiCard
                     label="Pezzi Totali in Stock"
@@ -1480,7 +1451,7 @@ export function AdminDashboard() {
                     />
                     <ul className="divide-y divide-[#EFEAE0]">
                       <li className="flex items-start gap-3 px-5 py-4">
-                        <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-sm bg-[#F8F7F4] text-[#C5A059]">
+                        <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-sm bg-[#F8F7F4] text-slate-500">
                           <Calculator className="h-4 w-4" strokeWidth={2} />
                         </span>
                         <div className="min-w-0">
@@ -1488,15 +1459,15 @@ export function AdminDashboard() {
                             <p className="text-sm font-semibold text-ink">
                               Cassa Axon Aura RT
                             </p>
-                            <LiveDot tone="green" />
+                            <LiveDot tone="offline" />
                           </div>
-                          <p className="text-xs text-graphite">
-                            Online · 192.168.1.150:9100 (Ditron LAN ECR)
+                          <p className="text-xs text-graphite-soft">
+                            Non connessa · Configurabile in Connessioni quando attiva in sede
                           </p>
                         </div>
                       </li>
                       <li className="flex items-start gap-3 px-5 py-4">
-                        <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-sm bg-[#F8F7F4] text-[#C5A059]">
+                        <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-sm bg-[#F8F7F4] text-slate-500">
                           <ShieldCheck className="h-4 w-4" strokeWidth={2} />
                         </span>
                         <div className="min-w-0">
@@ -1504,10 +1475,10 @@ export function AdminDashboard() {
                             <p className="text-sm font-semibold text-ink">
                               SDI · Agenzia delle Entrate
                             </p>
-                            <LiveDot tone="green" />
+                            <LiveDot tone="offline" />
                           </div>
-                          <p className="text-xs text-graphite">
-                            Webhook fatture attivo · Codice destinatario cedente 7X9K2L1
+                          <p className="text-xs text-graphite-soft">
+                            Da collegare · Parametri intermediario nella sezione Connessioni
                           </p>
                         </div>
                       </li>
@@ -1520,10 +1491,12 @@ export function AdminDashboard() {
                             <p className="text-sm font-semibold text-ink">
                               Database Cloud Dedicato
                             </p>
-                            <LiveDot tone="green" />
+                            <LiveDot tone={dbProducts.length > 0 && !inventoryError ? "green" : "amber"} />
                           </div>
                           <p className="text-xs text-graphite">
-                            Connesso (Archivio Oroeco)
+                            {dbProducts.length > 0 && !inventoryError
+                              ? "Connesso (Archivio Oroeco)"
+                              : "Connessione al database in verifica"}
                           </p>
                         </div>
                       </li>
@@ -1536,10 +1509,10 @@ export function AdminDashboard() {
                             <p className="text-sm font-semibold text-ink">
                               Pistola Barcode USB / BT
                             </p>
-                            <LiveDot tone="green" />
+                            <LiveDot tone="amber" />
                           </div>
-                          <p className="text-xs text-graphite">
-                            Listener globale attivo (&lt;60ms) · EAN-13 ed SKU
+                          <p className="text-xs text-graphite-soft">
+                            Modalità tastiera HID pronta su Cassa Banco (EAN-13 ed SKU)
                           </p>
                         </div>
                       </li>
@@ -1588,16 +1561,6 @@ export function AdminDashboard() {
                         <RefreshCw className={cn("h-3.5 w-3.5", loadingDb && "animate-spin")} />
                         Ricarica DB
                       </button>
-                      {dbProducts.length === 0 && (
-                        <button
-                          type="button"
-                          onClick={handleResetInventory}
-                          className="inline-flex items-center gap-2 rounded-sm border border-[#E5E0D5] bg-white px-3 py-2 text-[0.65rem] font-bold uppercase tracking-wider text-graphite transition-colors hover:border-[#C5A059] hover:text-ink"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          Ripristina Scorte
-                        </button>
-                      )}
                     </div>
                   </div>
 
@@ -1817,10 +1780,10 @@ export function AdminDashboard() {
 
                 <Card>
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-sm min-w-[880px]">
+                    <table className="w-full min-w-[740px] lg:min-w-0 lg:table-fixed text-left text-xs xl:text-sm">
                       <thead>
-                        <tr className="border-b border-[#E5E0D5] text-[0.62rem] uppercase tracking-[0.14em] text-graphite-soft bg-[#FAF9F5]">
-                          <th className="w-10 px-3 py-3 text-center">
+                        <tr className="border-b border-[#E5E0D5] text-[0.6rem] uppercase tracking-[0.12em] text-graphite-soft bg-[#FAF9F5]">
+                          <th className="w-9 px-2 py-3 text-center">
                             <input
                               type="checkbox"
                               checked={allFilteredSelected}
@@ -1830,22 +1793,22 @@ export function AdminDashboard() {
                               title={allFilteredSelected ? "Deseleziona tutti" : "Seleziona tutti i filtrati"}
                             />
                           </th>
-                          <th className="px-3.5 py-3 font-semibold">Articolo</th>
-                          <th className="px-3 py-3 font-semibold">Codici &amp; Fornitore</th>
-                          <th className="px-3 py-3 font-semibold">Costo &amp; Ricarico</th>
-                          <th className="px-3 py-3 text-right font-semibold">
+                          <th className="px-2.5 py-3 font-semibold">Articolo</th>
+                          <th className="w-[144px] xl:w-[168px] px-2 py-3 font-semibold">Codici &amp; Fornitore</th>
+                          <th className="w-[84px] xl:w-[98px] px-2 py-3 font-semibold">Costo &amp; Ric.</th>
+                          <th className="w-[90px] xl:w-[106px] px-2 py-3 text-right font-semibold">
                             <button
                               type="button"
                               onClick={cyclePriceSort}
-                              title="Clicca per ordinare per prezzo (crescente / decrescente)"
+                              title="Prezzo Pubblico — clicca per ordinare (crescente / decrescente)"
                               className={cn(
-                                "ml-auto inline-flex items-center gap-1.5 uppercase tracking-[0.14em] transition-colors cursor-pointer",
+                                "ml-auto inline-flex items-center gap-1 uppercase tracking-[0.12em] transition-colors cursor-pointer",
                                 priceSort !== "default"
                                   ? "text-[#C5A059] font-bold"
                                   : "text-graphite-soft hover:text-ink",
                               )}
                             >
-                              <span>Prezzo Pubblico</span>
+                              <span>Prezzo</span>
                               {priceSort === "price_asc" ? (
                                 <ArrowUp className="h-3.5 w-3.5" />
                               ) : priceSort === "price_desc" ? (
@@ -1855,8 +1818,8 @@ export function AdminDashboard() {
                               )}
                             </button>
                           </th>
-                          <th className="px-3 py-3 text-center font-semibold">Giacenza</th>
-                          <th className="px-3.5 py-3 text-center font-semibold">Canale &amp; Visibilità</th>
+                          <th className="w-[100px] xl:w-[114px] px-2 py-3 text-center font-semibold">Giacenza</th>
+                          <th className="w-[152px] xl:w-[168px] px-2 py-3 text-center font-semibold">Canale &amp; Azioni</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#EFEAE0]">
@@ -1884,7 +1847,7 @@ export function AdminDashboard() {
                                     : !isApproved && "bg-amber-50/15"
                                 )}
                               >
-                                <td className="w-10 px-3 py-2.5 text-center" onClick={(e) => e.stopPropagation()}>
+                                <td className="w-9 px-2 py-2.5 text-center" onClick={(e) => e.stopPropagation()}>
                                   <input
                                     type="checkbox"
                                     checked={isSelected}
@@ -1893,67 +1856,67 @@ export function AdminDashboard() {
                                     className="h-4 w-4 rounded border-gray-300 text-gold focus:ring-gold cursor-pointer accent-[#C5A059]"
                                   />
                                 </td>
-                                <td className="px-3.5 py-2.5">
-                                  <div className="flex items-center gap-2.5">
+                                <td className="px-2.5 py-2.5">
+                                  <div className="flex min-w-0 items-center gap-2.5">
                                     {product.images && product.images[0] ? (
                                       <SmartImage
                                         src={product.images[0]}
                                         alt={product.name}
                                         sizes="80px"
-                                        className="h-11 w-11 shrink-0 rounded-sm border border-[#E5E0D5] object-cover"
+                                        className="h-10 w-10 shrink-0 rounded-sm border border-[#E5E0D5] object-cover"
                                       />
                                     ) : (
-                                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-sm border border-dashed border-[#E5E0D5] bg-pearl text-graphite-soft" title="Articolo solo cassa banco">
-                                        <Store className="h-5 w-5" />
+                                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-sm border border-dashed border-[#E5E0D5] bg-pearl text-graphite-soft" title="Articolo solo cassa banco">
+                                        <Store className="h-4 w-4" />
                                       </div>
                                     )}
-                                    <div className="min-w-0 max-w-[240px] xl:max-w-[300px]">
-                                      <span className="block text-[0.6rem] font-bold uppercase tracking-[0.14em] text-[#C5A059] truncate">
+                                    <div className="min-w-0 flex-1">
+                                      <span className="block truncate text-[0.58rem] font-bold uppercase tracking-[0.12em] text-[#C5A059]">
                                         {product.brand} · {product.subcategoryLabel}
                                       </span>
                                       <span className="block truncate font-medium text-ink" title={product.name}>
                                         {product.name}
                                       </span>
                                       {hasProductVariants(product) && (
-                                        <span className="mt-0.5 inline-flex items-center rounded-sm bg-[#F7F3EC] border border-[#E5E0D5] px-1.5 py-0.5 text-[0.58rem] font-bold uppercase tracking-wider text-[#8a795d]">
+                                        <span className="mt-0.5 inline-flex items-center rounded-sm bg-[#F7F3EC] border border-[#E5E0D5] px-1.5 py-0.5 text-[0.55rem] font-bold uppercase tracking-wider text-[#8a795d]">
                                           {getProductVariants(product).length} varianti
                                         </span>
                                       )}
                                     </div>
                                   </div>
                                 </td>
-                                <td className="px-3 py-2.5 whitespace-nowrap">
-                                  <span className="block font-mono text-[0.72rem] text-graphite">
+                                <td className="px-2 py-2.5">
+                                  <span className="block truncate font-mono text-[0.68rem] text-graphite" title={`SKU: ${product.sku}`}>
                                     SKU: {product.sku}
                                   </span>
-                                  <span className="flex items-center gap-1 font-mono text-[0.68rem] text-graphite-soft">
-                                    <Barcode className="h-3 w-3" />
-                                    {product.barcode}
+                                  <span className="flex items-center gap-1 font-mono text-[0.64rem] text-graphite-soft" title={product.barcode}>
+                                    <Barcode className="h-3 w-3 shrink-0" />
+                                    <span className="truncate">{product.barcode}</span>
                                   </span>
                                   {product.supplierName && (
-                                    <span className="block truncate text-[0.62rem] text-graphite-soft max-w-[140px]" title={product.supplierName}>
+                                    <span className="block truncate text-[0.6rem] text-graphite-soft" title={product.supplierName}>
                                       {product.supplierName}
                                     </span>
                                   )}
                                 </td>
-                                <td className="px-3 py-2.5 whitespace-nowrap">
+                                <td className="px-2 py-2.5 whitespace-nowrap">
                                   {product.supplierCost ? (
                                     <div>
                                       <span className="block font-mono text-xs font-semibold text-graphite">
                                         {formatPrice(product.supplierCost)}
                                       </span>
-                                      <span className="block text-[0.62rem] text-graphite-soft">
-                                        Ricarico: {product.markupMultiplier ? `${product.markupMultiplier}x` : '2.2x'}
+                                      <span className="block text-[0.6rem] text-graphite-soft">
+                                        Ric. {product.markupMultiplier ? `${product.markupMultiplier}x` : "2.2x"}
                                       </span>
                                     </div>
                                   ) : (
                                     <span className="text-xs text-graphite-soft">—</span>
                                   )}
                                 </td>
-                                <td className="px-3 py-2.5 text-right whitespace-nowrap font-serif font-semibold text-ink">
+                                <td className="px-2 py-2.5 text-right whitespace-nowrap font-serif font-semibold text-ink">
                                   {formatPrice(product.price)}
                                 </td>
-                                <td className="px-3 py-2.5 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                                <td className="px-2 py-2.5 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                                   <div className="flex flex-col items-center gap-1">
                                     <StockBadge quantity={quantity} />
                                     <div className="flex items-center gap-1">
@@ -1981,15 +1944,15 @@ export function AdminDashboard() {
                                     </div>
                                   </div>
                                 </td>
-                                <td className="px-3.5 py-2.5 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                                  <div className="flex items-center justify-center gap-2">
+                                <td className="px-2 py-2.5 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                                  <div className="flex items-center justify-center gap-1">
                                     {/* Toggle 1-Click Visibilità Web / Solo Cassa */}
                                     <button
                                       type="button"
                                       onClick={() => handleToggleVisibility(product)}
                                       disabled={isProcessing}
                                       className={cn(
-                                        "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-all shadow-xs cursor-pointer",
+                                        "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[0.66rem] font-semibold transition-all shadow-xs cursor-pointer",
                                         isApproved
                                           ? "border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
                                           : "border border-gray-300 bg-gray-50 text-gray-600 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-800"
@@ -2002,12 +1965,12 @@ export function AdminDashboard() {
                                     >
                                       {isApproved ? (
                                         <>
-                                          <Eye className="h-3.5 w-3.5 text-emerald-600" />
+                                          <Eye className="h-3 w-3 text-emerald-600" />
                                           <span>Online</span>
                                         </>
                                       ) : (
                                         <>
-                                          <EyeOff className="h-3.5 w-3.5 text-gray-400" />
+                                          <EyeOff className="h-3 w-3 text-gray-400" />
                                           <span>Solo Cassa</span>
                                         </>
                                       )}
@@ -2017,20 +1980,20 @@ export function AdminDashboard() {
                                     <button
                                       type="button"
                                       onClick={() => setInspectingProduct(product)}
-                                      className="inline-flex h-7 w-7 items-center justify-center rounded-sm border border-[#E5E0D5] bg-white text-graphite transition-colors hover:border-[#C5A059] hover:text-[#C5A059] cursor-pointer"
+                                      className="inline-flex h-6 w-6 xl:h-7 xl:w-7 items-center justify-center rounded-sm border border-[#E5E0D5] bg-white text-graphite transition-colors hover:border-[#C5A059] hover:text-[#C5A059] cursor-pointer"
                                       title="Modifica dettagli, prezzi e attributi"
                                     >
-                                      <Pencil className="h-3.5 w-3.5" />
+                                      <Pencil className="h-3 w-3" />
                                     </button>
 
                                     {/* Stampa Etichetta Barcode */}
                                     <button
                                       type="button"
                                       onClick={() => setLabelPrinterProducts([product])}
-                                      className="inline-flex h-7 w-7 items-center justify-center rounded-sm border border-[#E5E0D5] bg-white text-graphite transition-colors hover:border-[#012236] hover:text-[#012236] cursor-pointer"
+                                      className="inline-flex h-6 w-6 xl:h-7 xl:w-7 items-center justify-center rounded-sm border border-[#E5E0D5] bg-white text-graphite transition-colors hover:border-[#012236] hover:text-[#012236] cursor-pointer"
                                       title="Stampa etichetta gioiello / barcode"
                                     >
-                                      <Printer className="h-3.5 w-3.5" />
+                                      <Printer className="h-3 w-3" />
                                     </button>
                                   </div>
                                 </td>
@@ -2051,115 +2014,42 @@ export function AdminDashboard() {
             {activeSection === "invoices" && (
               <div className="space-y-6">
                 {/* Compartimento Stagno XML FatturaPA Reale */}
-                <SupplierInvoiceStagingSection onCommitted={loadDbProducts} />
+                <SupplierInvoiceStagingSection
+                  onCommitted={() => {
+                    loadDbProducts();
+                    void loadOpsData();
+                  }}
+                />
 
-                {/* Importazione rapida fattura fornitore */}
-                <Card className="overflow-hidden">
-                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E5E0D5] bg-[#F8F7F4] px-5 py-5">
-                    <div className="flex items-start gap-3">
-                      <span className="grid h-11 w-11 shrink-0 place-items-center rounded-sm bg-[#012236] text-[#C5A059]">
-                        <Upload className="h-5 w-5" strokeWidth={1.9} />
-                      </span>
-                      <div className="max-w-2xl">
-                        <h2 className="font-serif text-xl font-semibold text-ink">
-                          Importazione Rapida Fattura Fornitore (XML / PDF)
-                        </h2>
-                        <p className="mt-1 text-sm leading-relaxed text-graphite">
-                          Appena Renato riceve le fatture dai fornitori (Unoaerre, Bulova,
-                          Stroili, Locman e gli altri marchi trattati), può caricarle qui
-                          per aggiornare automaticamente il catalogo e le giacenze:
-                          l&apos;anagrafica articoli, i prezzi di listino e le quantità in
-                          stock vengono allineati senza digitazione manuale. Addio al
-                          vecchio gestionale Danea.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex flex-col items-stretch gap-2">
-                      <button
-                        type="button"
-                        onClick={simulateSupplierInvoice}
-                        className="inline-flex items-center justify-center gap-2 rounded-sm bg-[#C5A059] px-4 py-3 text-[0.68rem] font-bold uppercase tracking-[0.12em] text-[#0A0A0A] transition-colors hover:bg-[#d4af37]"
-                      >
-                        <FileSpreadsheet className="h-4 w-4" strokeWidth={2.2} />
-                        Simula Carico Fattura Fornitore (Unoaerre +3 pz)
-                      </button>
-                      <span className="text-center text-[0.62rem] uppercase tracking-[0.14em] text-graphite-soft">
-                        Demo interattiva · nessun file reale richiesto
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-4 text-[0.72rem] text-graphite">
-                    <span className="inline-flex items-center gap-2">
-                      <Check className="h-3.5 w-3.5 text-[#C5A059]" />
-                      Riconoscimento automatico codice articolo e barcode EAN-13
-                    </span>
-                    <span className="inline-flex items-center gap-2">
-                      <Check className="h-3.5 w-3.5 text-[#C5A059]" />
-                      Aggiornamento giacenze e prezzi di acquisto
-                    </span>
-                    <span className="inline-flex items-center gap-2">
-                      <Check className="h-3.5 w-3.5 text-[#C5A059]" />
-                      Archiviazione nel cassetto fiscale AdE
-                    </span>
-                  </div>
-
-                  {supplierBanner ? (
-                    <div className="flex items-start justify-between gap-3 border-t border-emerald-200 bg-emerald-50 px-5 py-4 text-sm text-emerald-800">
-                      <span className="flex items-start gap-2">
-                        <BadgeCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
-                        <span>
-                          <strong className="block font-semibold">
-                            Carico fattura completato
-                          </strong>
-                          {supplierBanner}
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSupplierBanner(null)}
-                        aria-label="Chiudi conferma"
-                        className="text-emerald-700/70 hover:text-emerald-900"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    </div>
-                  ) : null}
-                </Card>
-
-                {/* Fatture passive fornitori */}
+                {/* Fatture passive fornitori reali registrate */}
                 <Card>
                   <CardHeader
                     icon={Download}
-                    title="Fatture Passive Fornitori (Ricevute via SDI Webhook)"
-                    caption="Ciclo passivo · allineamento cassetto fiscale"
-                    action={
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[0.62rem] font-bold uppercase tracking-wider text-emerald-700">
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        Cassetto Fiscale AdE Allineato
-                      </span>
-                    }
+                    title="Fatture Fornitori Caricate (Storico Reale)"
+                    caption="Documenti XML acquisiti in magazzino"
                   />
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[860px] text-left text-sm">
+                    <table className="w-full min-w-[780px] text-left text-sm">
                       <thead>
                         <tr className="border-b border-[#E5E0D5] text-[0.62rem] uppercase tracking-[0.14em] text-graphite-soft">
                           <th className="px-5 py-3 font-semibold">N. Documento</th>
                           <th className="px-5 py-3 font-semibold">Fornitore</th>
-                          <th className="px-5 py-3 font-semibold">Data</th>
-                          <th className="px-5 py-3 text-right font-semibold">Imponibile</th>
-                          <th className="px-5 py-3 text-right font-semibold">IVA 22%</th>
-                          <th className="px-5 py-3 text-right font-semibold">Totale</th>
-                          <th className="px-5 py-3 text-center font-semibold">Stato</th>
+                          <th className="px-5 py-3 font-semibold">Brand</th>
+                          <th className="px-5 py-3 font-semibold">Data Carico</th>
+                          <th className="px-5 py-3 text-center font-semibold">Articoli / Pezzi</th>
+                          <th className="px-5 py-3 font-semibold">Operatore</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#EFEAE0]">
-                        {PASSIVE_INVOICES.map((invoice) => {
-                          const vat = invoice.taxable * VAT_RATE;
-                          const total = invoice.taxable + vat;
-                          return (
+                        {passiveInvoices.length === 0 ? (
+                          <EmptyRow
+                            colSpan={6}
+                            message="Nessuna fattura fornitore ancora caricata. Carica un file XML FatturaPA qui sopra per aggiornare il magazzino."
+                          />
+                        ) : (
+                          passiveInvoices.map((invoice) => (
                             <tr
-                              key={invoice.docNumber}
+                              key={invoice.id}
                               className="transition-colors hover:bg-[#F8F7F4]/70"
                             >
                               <td className="px-5 py-3 font-mono text-[0.72rem] text-ink">
@@ -2170,54 +2060,27 @@ export function AdminDashboard() {
                                   <Building2 className="h-3.5 w-3.5 text-[#C5A059]" />
                                   {invoice.supplier}
                                 </span>
-                                <span className="block font-mono text-[0.62rem] text-graphite-soft">
-                                  P.IVA {invoice.vatId}
-                                </span>
                               </td>
+                              <td className="px-5 py-3 text-graphite">{invoice.brand}</td>
                               <td className="px-5 py-3 text-graphite">{invoice.date}</td>
-                              <td className="px-5 py-3 text-right font-mono text-graphite">
-                                {formatPrice(invoice.taxable)}
+                              <td className="px-5 py-3 text-center font-mono text-xs text-ink">
+                                +{invoice.totalUnitsAdded} pz ({invoice.updatedExistingCount} agg. · {invoice.insertedNewCount} nuovi)
                               </td>
-                              <td className="px-5 py-3 text-right font-mono text-graphite">
-                                {formatPrice(vat)}
-                              </td>
-                              <td className="px-5 py-3 text-right font-semibold text-ink">
-                                {formatPrice(total)}
-                              </td>
-                              <td className="px-5 py-3 text-center">
-                                <span
-                                  className={cn(
-                                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[0.62rem] font-bold uppercase tracking-wider",
-                                    invoice.status === "Pagata"
-                                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                      : "border-amber-200 bg-amber-50 text-amber-700",
-                                  )}
-                                >
-                                  <span
-                                    className={cn(
-                                      "h-1.5 w-1.5 rounded-full",
-                                      invoice.status === "Pagata"
-                                        ? "bg-emerald-500"
-                                        : "bg-amber-500",
-                                    )}
-                                  />
-                                  {invoice.status}
-                                </span>
-                              </td>
+                              <td className="px-5 py-3 text-graphite">{invoice.operator}</td>
                             </tr>
-                          );
-                        })}
+                          ))
+                        )}
                       </tbody>
                     </table>
                   </div>
                 </Card>
 
-                {/* Fatture attive emesse */}
+                {/* Fatture attive emesse reali */}
                 <Card>
                   <CardHeader
                     icon={FileText}
-                    title="Fatture Attive Emesse (1-Click dal Banco)"
-                    caption="Ciclo attivo · trasmissione SDI"
+                    title="Fatture Attive Emesse (Reali dal Banco & Sito)"
+                    caption="Documenti fiscali registrati sul database"
                     action={
                       <Link
                         href="/admin/cassa"
@@ -2229,10 +2092,10 @@ export function AdminDashboard() {
                     }
                   />
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[760px] text-left text-sm">
+                    <table className="w-full min-w-[720px] text-left text-sm">
                       <thead>
                         <tr className="border-b border-[#E5E0D5] text-[0.62rem] uppercase tracking-[0.14em] text-graphite-soft">
-                          <th className="px-5 py-3 font-semibold">N. Fattura</th>
+                          <th className="px-5 py-3 font-semibold">N. Documento</th>
                           <th className="px-5 py-3 font-semibold">Cliente</th>
                           <th className="px-5 py-3 font-semibold">Data</th>
                           <th className="px-5 py-3 text-center font-semibold">
@@ -2243,39 +2106,46 @@ export function AdminDashboard() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#EFEAE0]">
-                        {ACTIVE_INVOICES.map((invoice) => (
-                          <tr
-                            key={invoice.number}
-                            className="transition-colors hover:bg-[#F8F7F4]/70"
-                          >
-                            <td className="px-5 py-3 font-mono text-[0.72rem] text-ink">
-                              {invoice.number}
-                            </td>
-                            <td className="px-5 py-3 font-medium text-ink">
-                              {invoice.customer}
-                            </td>
-                            <td className="px-5 py-3 text-graphite">{invoice.date}</td>
-                            <td className="px-5 py-3 text-center font-mono text-[0.72rem] text-graphite">
-                              {invoice.recipient}
-                            </td>
-                            <td className="px-5 py-3 text-right font-semibold text-ink">
-                              {formatPrice(invoice.total)}
-                            </td>
-                            <td className="px-5 py-3 text-center">
-                              <span
-                                className={cn(
-                                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[0.62rem] font-bold uppercase tracking-wider",
-                                  invoice.sdiStatus === "Consegnata"
-                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                    : "border-sky-200 bg-sky-50 text-sky-700",
-                                )}
-                              >
-                                <BadgeCheck className="h-3.5 w-3.5" />
-                                {invoice.sdiStatus}
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
+                        {activeInvoices.length === 0 ? (
+                          <EmptyRow
+                            colSpan={6}
+                            message="Nessuna fattura attiva emessa finora."
+                          />
+                        ) : (
+                          activeInvoices.map((invoice) => (
+                            <tr
+                              key={invoice.id}
+                              className="transition-colors hover:bg-[#F8F7F4]/70"
+                            >
+                              <td className="px-5 py-3 font-mono text-[0.72rem] text-ink">
+                                {invoice.number}
+                              </td>
+                              <td className="px-5 py-3 font-medium text-ink">
+                                {invoice.customer}
+                              </td>
+                              <td className="px-5 py-3 text-graphite">{invoice.date}</td>
+                              <td className="px-5 py-3 text-center font-mono text-[0.72rem] text-graphite">
+                                {invoice.recipient}
+                              </td>
+                              <td className="px-5 py-3 text-right font-semibold text-ink">
+                                {formatPrice(invoice.total)}
+                              </td>
+                              <td className="px-5 py-3 text-center">
+                                <span
+                                  className={cn(
+                                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[0.62rem] font-bold uppercase tracking-wider",
+                                    invoice.sdiStatus === "Accettata" || invoice.sdiStatus === "Trasmessa"
+                                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                      : "border-amber-200 bg-amber-50 text-amber-700",
+                                  )}
+                                >
+                                  <BadgeCheck className="h-3.5 w-3.5" />
+                                  {invoice.sdiStatus}
+                                </span>
+                              </td>
+                            </tr>
+                          ))
+                        )}
                       </tbody>
                     </table>
                   </div>
@@ -2296,10 +2166,10 @@ export function AdminDashboard() {
                       </span>
                       <div>
                         <h2 className="font-serif text-xl font-semibold text-ink">
-                          Ordini E-Commerce &amp; Spedizioni Assicurate
+                          Ordini E-Commerce &amp; Ritiri
                         </h2>
                         <p className="text-xs text-graphite-soft">
-                          {filteredOrders.length} ordini visualizzati · aggiornamento stato locale
+                          {filteredOrders.length} {filteredOrders.length === 1 ? "ordine reale" : "ordini reali"} dal database
                         </p>
                       </div>
                     </div>
@@ -2321,16 +2191,29 @@ export function AdminDashboard() {
                       ))}
                     </div>
                   </div>
+                  {orderNotice ? (
+                    <div className="mt-4 flex items-center justify-between rounded-sm border border-[#E5E0D5] bg-[#F8F7F4] px-3.5 py-2 text-xs text-graphite">
+                      <span>{orderNotice}</span>
+                      <button
+                        type="button"
+                        onClick={() => setOrderNotice(null)}
+                        aria-label="Chiudi avviso ordine"
+                        className="text-graphite-soft hover:text-ink"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ) : null}
                 </Card>
 
                 <Card>
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[900px] text-left text-sm">
+                    <table className="w-full min-w-[780px] text-left text-sm">
                       <thead>
                         <tr className="border-b border-[#E5E0D5] text-[0.62rem] uppercase tracking-[0.14em] text-graphite-soft">
                           <th className="px-5 py-3 font-semibold">Ordine</th>
                           <th className="px-5 py-3 font-semibold">Cliente</th>
-                          <th className="px-5 py-3 font-semibold">Spedizione / Ritiro</th>
+                          <th className="px-5 py-3 font-semibold">Articoli</th>
                           <th className="px-5 py-3 text-right font-semibold">Importo</th>
                           <th className="px-5 py-3 text-center font-semibold">Stato</th>
                         </tr>
@@ -2339,7 +2222,7 @@ export function AdminDashboard() {
                         {filteredOrders.length === 0 ? (
                           <EmptyRow
                             colSpan={5}
-                            message="Nessun ordine con lo stato selezionato."
+                            message="Nessun ordine e-commerce ancora registrato."
                           />
                         ) : (
                           filteredOrders.map((order) => (
@@ -2349,7 +2232,7 @@ export function AdminDashboard() {
                             >
                               <td className="px-5 py-3">
                                 <span className="block font-mono text-[0.72rem] font-semibold text-ink">
-                                  {order.id}
+                                  {order.saleNumber}
                                 </span>
                                 <span className="block text-[0.65rem] text-graphite-soft">
                                   {order.date}
@@ -2367,10 +2250,7 @@ export function AdminDashboard() {
                               </td>
                               <td className="px-5 py-3">
                                 <span className="block text-xs text-graphite">
-                                  {order.fulfillment}
-                                </span>
-                                <span className="block font-mono text-[0.62rem] text-graphite-soft">
-                                  Tracking: {order.tracking}
+                                  {order.productSummary || "Acquisto online"}
                                 </span>
                               </td>
                               <td className="px-5 py-3 text-right font-semibold text-ink">
@@ -2395,12 +2275,12 @@ export function AdminDashboard() {
                                     <select
                                       value={order.status}
                                       onChange={(event) =>
-                                        updateOrderStatus(
+                                        void updateOrderStatus(
                                           order.id,
                                           event.target.value as OrderStatus,
                                         )
                                       }
-                                      aria-label={`Aggiorna stato ordine ${order.id}`}
+                                      aria-label={`Aggiorna stato ordine ${order.saleNumber}`}
                                       className="h-8 appearance-none rounded-sm border border-[#E5E0D5] bg-white px-2.5 pr-7 text-[0.68rem] text-ink outline-none focus:border-[#C5A059]"
                                     >
                                       <option value="Da Spedire">Da Spedire</option>
