@@ -38,9 +38,9 @@ function MegaPanel({ item, onClose }: { item: NavItem; onClose: () => void }) {
 
   if (isBrand) {
     return (
-      <div className="w-[min(48rem,calc(100vw-3rem))] rounded-b-sm border border-t-0 border-[#dedede] bg-white px-7 py-6 text-[#020202] shadow-[0_24px_48px_-28px_rgba(10,10,10,0.28)]">
-        <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between border-b border-[#f0ece4] pb-3">
+      <div className="w-[min(74rem,calc(100vw-3rem))] rounded-b-sm border border-t-0 border-[#dedede] bg-white px-9 py-7 text-[#020202] shadow-[0_28px_56px_-28px_rgba(10,10,10,0.3)]">
+        <div className="flex flex-col gap-5">
+          <div className="flex items-center justify-between border-b border-[#f0ece4] pb-3.5">
             <span className="eyebrow-muted">Le Maison</span>
             <Link
               href="/brand"
@@ -51,7 +51,7 @@ function MegaPanel({ item, onClose }: { item: NavItem; onClose: () => void }) {
             </Link>
           </div>
 
-          <ul className="grid grid-cols-4 gap-2.5">
+          <ul className="grid grid-cols-4 gap-3.5">
             {children.map((brand) => {
               const slug = getBrandSlugFromHref(brand.href);
               const inStoreOnly = isInStoreOnlyBrand(slug);
@@ -66,18 +66,18 @@ function MegaPanel({ item, onClose }: { item: NavItem; onClose: () => void }) {
                         ? `${brand.label} · In gioielleria`
                         : brand.label
                     }
-                    className="group flex h-[68px] flex-col items-center justify-center rounded-sm border border-[#f0ece4] bg-white px-3 py-2 transition-all duration-200 hover:border-gold hover:shadow-[0_10px_24px_-18px_rgba(2,2,2,0.25)]"
+                    className="group flex h-[76px] flex-col items-center justify-center rounded-sm border border-[#f0ece4] bg-white px-4 py-2.5 transition-all duration-200 hover:border-gold hover:shadow-[0_12px_28px_-18px_rgba(2,2,2,0.28)]"
                   >
                     <img
                       src={getBrandLogoPath(slug)}
                       alt={brand.label}
                       className={cn(
                         getBrandLogoCompactOpticalClass(slug),
-                        "w-auto max-w-[130px] object-contain opacity-75 grayscale-[0.2] transition-all duration-300 group-hover:scale-105 group-hover:opacity-100 group-hover:grayscale-0",
+                        "w-auto max-w-[165px] object-contain opacity-85 grayscale-[0.1] transition-all duration-300 group-hover:scale-105 group-hover:opacity-100 group-hover:grayscale-0",
                       )}
                     />
                     {inStoreOnly ? (
-                      <span className="mt-1 text-[0.52rem] font-medium uppercase tracking-[0.14em] leading-none text-[#8a8078]">
+                      <span className="mt-1 text-[0.55rem] font-medium uppercase tracking-[0.14em] leading-none text-[#8a8078]">
                         In gioielleria
                       </span>
                     ) : null}
@@ -92,19 +92,19 @@ function MegaPanel({ item, onClose }: { item: NavItem; onClose: () => void }) {
   }
 
   return (
-    <div className="w-[min(42rem,calc(100vw-3rem))] rounded-b-sm border border-t-0 border-[#dedede] bg-white px-8 py-6 text-[#020202] shadow-[0_24px_48px_-28px_rgba(10,10,10,0.28)]">
-      <div className="flex flex-col items-center gap-4 text-center">
+    <div className="w-[min(64rem,calc(100vw-3rem))] rounded-b-sm border border-t-0 border-[#dedede] bg-white px-10 py-8 text-[#020202] shadow-[0_28px_56px_-28px_rgba(10,10,10,0.3)]">
+      <div className="flex flex-col items-center gap-5 text-center">
         {columns.length > 0 ? (
           columns.map((column) => (
-            <div key={column.heading} className="flex flex-col items-center gap-3">
+            <div key={column.heading} className="flex flex-col items-center gap-3.5">
               <span className="eyebrow-muted">{column.heading}</span>
-              <ul className="flex flex-wrap items-center justify-center gap-x-7 gap-y-2.5">
+              <ul className="flex flex-wrap items-center justify-center gap-x-10 gap-y-3">
                 {column.links.map((link) => (
                   <li key={link.href}>
                     <Link
                       href={link.href}
                       onClick={onClose}
-                      className="font-serif text-[0.95rem] tracking-[0.06em] text-[#4e423e] transition-colors hover:text-gold"
+                      className="font-serif text-[1.02rem] tracking-[0.06em] text-[#4e423e] transition-colors hover:text-gold"
                     >
                       {link.label}
                     </Link>
@@ -114,15 +114,15 @@ function MegaPanel({ item, onClose }: { item: NavItem; onClose: () => void }) {
             </div>
           ))
         ) : (
-          <div className="flex flex-col items-center gap-3">
+          <div className="flex flex-col items-center gap-3.5">
             <span className="eyebrow-muted">{item.label}</span>
-            <ul className="flex flex-wrap items-center justify-center gap-x-7 gap-y-2.5">
+            <ul className="flex flex-wrap items-center justify-center gap-x-10 gap-y-3">
               {children.map((link) => (
                 <li key={link.href}>
                   <Link
                     href={link.href}
                     onClick={onClose}
-                    className="font-serif text-[0.95rem] tracking-[0.06em] text-[#4e423e] transition-colors hover:text-gold"
+                    className="font-serif text-[1.02rem] tracking-[0.06em] text-[#4e423e] transition-colors hover:text-gold"
                   >
                     {link.label}
                   </Link>
@@ -132,11 +132,11 @@ function MegaPanel({ item, onClose }: { item: NavItem; onClose: () => void }) {
           </div>
         )}
 
-        <div className="w-full max-w-sm border-t border-[#f0ece4] pt-3.5 text-center">
+        <div className="w-full max-w-lg border-t border-[#f0ece4] pt-4 text-center">
           <Link
             href={item.href}
             onClick={onClose}
-            className="inline-flex items-center gap-1.5 text-[0.7rem] font-semibold uppercase tracking-[0.2em] text-gold transition-colors hover:text-[#020202]"
+            className="inline-flex items-center gap-1.5 text-[0.72rem] font-semibold uppercase tracking-[0.2em] text-gold transition-colors hover:text-[#020202]"
           >
             Esplora tutto {item.label} →
           </Link>
