@@ -6,13 +6,13 @@ const CSP_DIRECTIVES = [
   "form-action 'self' https://checkout.stripe.com",
   "frame-ancestors 'self'",
   "object-src 'none'",
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.google-analytics.com https://js.stripe.com",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.google-analytics.com https://js.stripe.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://connect.facebook.net",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
-  "img-src 'self' data: blob: https://*.r2.dev https://media.citizen.it https://*.stroilioro.com https://images.unsplash.com https://cdn.shopify.com https://*.cdninstagram.com https://*.fbcdn.net https://www.googletagmanager.com https://www.google-analytics.com https://*.google-analytics.com https://*.doubleclick.net https://www.facebook.com https://*.villeroy-boch.com https://*.unoaerre.it https://*.cuorematto.org https://*.davitedelucchi.com https://*.locman.it https://*.paulpicot.ch https://*.lladro.com https://*.nihama.it https://*.guess.eu https://*.glialberelli.it https://*.danaoro.it https://*.golay.com https://*.ducati.com https://*.gerba.it https://*.cammeoitaliano.it https://*.amengioielli.com https://*.bulova.com https://*.citizen.it https://*.citizenwatch.it https://www.baggiogioielli.it",
+  "img-src 'self' data: blob: https://*.r2.dev https://media.citizen.it https://*.stroilioro.com https://images.unsplash.com https://cdn.shopify.com https://*.cdninstagram.com https://*.fbcdn.net https://www.googletagmanager.com https://www.google-analytics.com https://*.google-analytics.com https://*.doubleclick.net https://www.facebook.com https://www.google.com https://www.google.it https://www.googleadservices.com https://googleads.g.doubleclick.net https://www.gstatic.com https://*.villeroy-boch.com https://*.unoaerre.it https://*.cuorematto.org https://*.davitedelucchi.com https://*.locman.it https://*.paulpicot.ch https://*.lladro.com https://*.nihama.it https://*.guess.eu https://*.glialberelli.it https://*.danaoro.it https://*.golay.com https://*.ducati.com https://*.gerba.it https://*.cammeoitaliano.it https://*.amengioielli.com https://*.bulova.com https://*.citizen.it https://*.citizenwatch.it https://www.baggiogioielli.it",
   "media-src 'self' https://*.r2.dev blob: data:",
-  "connect-src 'self' https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://region1.google-analytics.com https://www.googletagmanager.com https://api.stripe.com https://checkout.stripe.com https://*.r2.dev",
-  "frame-src 'self' https://www.googletagmanager.com https://js.stripe.com https://checkout.stripe.com",
+  "connect-src 'self' https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://region1.google-analytics.com https://www.googletagmanager.com https://api.stripe.com https://checkout.stripe.com https://*.r2.dev https://www.google.com https://www.google.it https://stats.g.doubleclick.net https://www.facebook.com https://connect.facebook.net https://pagead2.googlesyndication.com",
+  "frame-src 'self' https://www.googletagmanager.com https://js.stripe.com https://checkout.stripe.com https://td.doubleclick.net https://www.facebook.com",
   "upgrade-insecure-requests",
 ].join("; ");
 

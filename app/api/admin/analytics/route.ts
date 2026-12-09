@@ -4,7 +4,7 @@ import { getServiceSupabase } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
-type RangeKey = "today" | "7d" | "30d" | "90d" | "all";
+type RangeKey = "launch" | "today" | "7d" | "30d" | "90d" | "all";
 
 const CHANNEL_LABELS: Readonly<Record<string, string>> = {
   google_organic: "Google Organico",
@@ -19,9 +19,16 @@ const CHANNEL_LABELS: Readonly<Record<string, string>> = {
   other: "Altri Canali",
 };
 
+const LAUNCH_DATE_ISO = "2026-12-07T00:00:00.000Z";
+
 function resolveStartDate(range: string | null): { key: RangeKey; startIso: string | null; days: number } {
   const now = new Date();
   switch (range) {
+    case "launch": {
+      const launchDate = new Date(LAUNCH_DATE_ISO);
+      const diffDays = Math.max(3, Math.ceil((now.getTime() - launchDate.getTime()) / (24 * 60 * 60 * 1000)));
+      return { key: "launch", startIso: LAUNCH_DATE_ISO, days: diffDays };
+    }
     case "today": {
       const start = new Date(now);
       start.setUTCHours(0, 0, 0, 0);
@@ -108,7 +115,7 @@ export async function GET(req: Request) {
 
     let consentsQuery = sb
       .from("oroeco_cookie_consents")
-      .select("categories,created_at")
+      .select("visitor_id,categories,created_at")
       .order("created_at", { ascending: false })
       .limit(5000);
     if (startIso) consentsQuery = consentsQuery.gte("created_at", startIso);
@@ -417,6 +424,35 @@ export async function GET(req: Request) {
 
     const consents = consentsRes.data || [];
     const totalConsents = consents.length;
+    const consentVisitorsSet = new Set<string>();
+    const consentDayMap = new Map<string, { visitors: Set<string>; analyticsAccepted: number }>();
+
+    for (const c of consents) {
+      const vid = String(c.visitor_id || "");
+      const dayKey = toDayKey(c.created_at);
+      if (vid) consentVisitorsSet.add(vid);
+      if (dayKey) {
+        if (!consentDayMap.has(dayKey)) {
+          consentDayMap.set(dayKey, { visitors: new Set(), analyticsAccepted: 0 });
+        }
+        const entry = consentDayMap.get(dayKey)!;
+        if (vid) entry.visitors.add(vid);
+        if (c.categories?.analytics) entry.analyticsAccepted += 1;
+      }
+    }
+
+    const consentsByDay = Array.from(consentDayMap.entries())
+      .map(([date, val]) => {
+        const [, mm, dd] = date.split("-");
+        return {
+          date,
+          label: `${dd}/${mm}`,
+          uniqueVisitors: val.visitors.size,
+          analyticsAccepted: val.analyticsAccepted,
+        };
+      })
+      .sort((a, b) => a.date.localeCompare(b.date));
+
     const analyticsAccepted = consents.filter((c) => Boolean(c.categories?.analytics)).length;
     const marketingAccepted = consents.filter((c) => Boolean(c.categories?.marketing)).length;
 
@@ -470,6 +506,7 @@ export async function GET(req: Request) {
           cartAbandonmentRate,
           conversionRate,
           totalConsents,
+          consentUniqueVisitors: consentVisitorsSet.size,
           analyticsConsentRate:
             totalConsents > 0 ? Number(((analyticsAccepted / totalConsents) * 100).toFixed(1)) : 0,
           marketingConsentRate:
@@ -491,6 +528,7 @@ export async function GET(req: Request) {
         topPages,
         topProducts,
         topBrands,
+        consentsByDay,
         abandonedCarts: mappedCarts,
         trackingStatus: {
           firstPartyEnabled: true,

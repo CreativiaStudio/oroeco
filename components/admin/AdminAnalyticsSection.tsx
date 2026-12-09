@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { cn, formatPrice } from "@/lib/utils";
 
-type RangeOption = "today" | "7d" | "30d" | "90d" | "all";
+type RangeOption = "launch" | "today" | "7d" | "30d" | "90d" | "all";
 
 interface AnalyticsPayload {
   success: boolean;
@@ -50,6 +50,7 @@ interface AnalyticsPayload {
     cartAbandonmentRate: number;
     conversionRate: number;
     totalConsents: number;
+    consentUniqueVisitors: number;
     analyticsConsentRate: number;
     marketingConsentRate: number;
   };
@@ -87,6 +88,7 @@ interface AnalyticsPayload {
   topPages: Array<{ path: string; views: number; uniqueVisitors: number }>;
   topProducts: Array<{ sku: string; name: string; brand: string; views: number; addToCart: number }>;
   topBrands: Array<{ brand: string; views: number; addToCart: number }>;
+  consentsByDay: Array<{ date: string; label: string; uniqueVisitors: number; analyticsAccepted: number }>;
   abandonedCarts: Array<{
     id: string;
     visitorId: string;
@@ -115,6 +117,7 @@ interface AnalyticsPayload {
 }
 
 const RANGE_OPTIONS: { id: RangeOption; label: string }[] = [
+  { id: "launch", label: "Dal lancio (7 Dic)" },
   { id: "today", label: "Oggi" },
   { id: "7d", label: "7 giorni" },
   { id: "30d", label: "30 giorni" },
@@ -143,7 +146,7 @@ function waPhoneUrl(phone: string, itemsText: string): string {
 }
 
 export function AdminAnalyticsSection() {
-  const [range, setRange] = useState<RangeOption>("30d");
+  const [range, setRange] = useState<RangeOption>("launch");
   const [data, setData] = useState<AnalyticsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -234,6 +237,37 @@ export function AdminAnalyticsSection() {
       {error ? (
         <div className="rounded-sm border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
           {error}
+        </div>
+      ) : null}
+
+      {/* Riquadro trasparenza storico dal lancio 7 Dicembre */}
+      {data ? (
+        <div className="rounded-sm border border-[#E5E0D5] bg-[#FAF9F6] px-4 py-3.5 text-xs text-graphite">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-semibold text-ink">
+                Storico Visitatori Unici da Lunedì 7 Dicembre (via Banner Consensi GDPR):{" "}
+                <span className="text-[#9A7D43]">
+                  {summary?.consentUniqueVisitors ?? summary?.totalConsents ?? 0} visitatori unici
+                </span>
+              </p>
+              <p className="mt-0.5 text-[0.72rem] text-graphite-soft">
+                Il contatore interno delle singole pagine viste (tabella dedicata Supabase) è stato attivato oggi 9 dicembre alle 12:42: le nuove visite appaiono qui in tempo reale, mentre le visualizzazioni di pagina da lunedì 7 a oggi mattina restano consultabili in Google Analytics 4.
+              </p>
+            </div>
+            {data.consentsByDay.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {data.consentsByDay.slice(-5).map((d) => (
+                  <span
+                    key={d.date}
+                    className="rounded-sm border border-[#E5E0D5] bg-white px-2.5 py-1 text-[0.68rem] font-semibold text-ink"
+                  >
+                    {d.label}: <span className="text-[#9A7D43]">{d.uniqueVisitors}</span> visitatori
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
