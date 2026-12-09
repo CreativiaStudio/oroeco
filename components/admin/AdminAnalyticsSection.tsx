@@ -34,7 +34,7 @@ import {
 } from "recharts";
 import { cn, formatPrice } from "@/lib/utils";
 
-type RangeOption = "launch" | "today" | "7d" | "30d" | "90d" | "all";
+type RangeOption = "today" | "7d" | "30d" | "90d" | "all";
 type DetailTab = "pages" | "products" | "daily" | "brands";
 
 interface AnalyticsPayload {
@@ -136,7 +136,6 @@ interface AnalyticsPayload {
 }
 
 const RANGE_OPTIONS: { id: RangeOption; label: string }[] = [
-  { id: "launch", label: "Dal lancio (7 Dic)" },
   { id: "today", label: "Oggi" },
   { id: "7d", label: "7 giorni" },
   { id: "30d", label: "30 giorni" },
@@ -165,7 +164,7 @@ function waPhoneUrl(phone: string, itemsText: string): string {
 }
 
 export function AdminAnalyticsSection() {
-  const [range, setRange] = useState<RangeOption>("launch");
+  const [range, setRange] = useState<RangeOption>("7d");
   const [data, setData] = useState<AnalyticsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -261,13 +260,13 @@ export function AdminAnalyticsSection() {
         <div>
           <p className="flex items-center gap-2 text-[0.65rem] font-bold uppercase tracking-[0.22em] text-[#C5A059]">
             <Activity className="h-3.5 w-3.5" />
-            Cruscotto Analytics GA4 + Telemetria Real-Time
+            Cruscotto Analytics &amp; Telemetria Server-Side
           </p>
           <h2 className="mt-1 font-serif text-2xl font-bold text-ink">
-            Statistiche &amp; Traffico Live
+            Statistiche &amp; Traffico
           </h2>
           <p className="mt-1 text-xs text-graphite">
-            Dati reali dal lancio di lunedì 7 dicembre integrati con tracciamento continuo dello store e carrelli effettivi.
+            Visite, comportamento utenti, canali di provenienza e carrelli reali da recuperare.
           </p>
         </div>
 
@@ -737,7 +736,10 @@ export function AdminAnalyticsSection() {
 
             <div className="flex flex-wrap gap-1.5 pt-2">
               <span className="inline-flex items-center gap-1 rounded-sm border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[0.65rem] font-semibold text-emerald-800">
-                <CheckCircle2 className="h-3 w-3" /> Telemetria Live
+                <CheckCircle2 className="h-3 w-3" /> Telemetria Server-Side
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-sm border border-[#E5E0D5] bg-[#FAF9F6] px-2 py-0.5 text-[0.65rem] font-semibold text-graphite">
+                Rotazione 30gg + Storico
               </span>
               {data?.trackingStatus.ga4Synced || data?.trackingStatus.ga4Configured ? (
                 <span className="inline-flex items-center gap-1 rounded-sm border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[0.65rem] font-semibold text-emerald-800">

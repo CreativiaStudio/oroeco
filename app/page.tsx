@@ -9,29 +9,24 @@ import { VideoShowcaseCarousel } from "@/components/home/VideoShowcaseCarousel";
 import { EditorialQuadrants } from "@/components/home/EditorialQuadrants";
 import { AnnouncementBar } from "@/components/layout/AnnouncementBar";
 import { isInStoreOnlyBrand, isRemovedBrand } from "@/lib/brandPolicy";
-import {
-  getLiveAllApprovedProducts,
-  getLiveFeaturedProducts,
-} from "@/lib/liveCatalog";
+import { getLiveHomeProducts } from "@/lib/liveCatalog";
 import { LuxuryReveal } from "@/components/ui/LuxuryReveal";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 300;
 
 export default async function HomePage() {
-  const [liveFeatured, liveAll] = await Promise.all([
-    getLiveFeaturedProducts(),
-    getLiveAllApprovedProducts(),
-  ]);
+  const liveHome = await getLiveHomeProducts(40);
 
   const filterOnlineSellable = <T extends { brandSlug: string }>(items: T[]) =>
     items.filter(
       (p) => !isInStoreOnlyBrand(p.brandSlug) && !isRemovedBrand(p.brandSlug),
     );
 
-  const bestsellers = filterOnlineSellable([...liveFeatured]).sort(
-    (a, b) => (b.rating ?? 0) - (a.rating ?? 0),
-  );
-  const seed = filterOnlineSellable(liveAll).slice(0, 12);
+  const sellable = filterOnlineSellable(liveHome);
+  const bestsellers = sellable
+    .filter((p) => p.isFeatured)
+    .sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+  const seed = sellable.slice(0, 12);
 
   const tabs: FeaturedTab[] = [
     {

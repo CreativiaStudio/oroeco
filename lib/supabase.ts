@@ -26,6 +26,26 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
 });
 
 /**
+ * Client con privilegi di servizio (Service Role) ma fetch standard compatibile con
+ * Next.js Data Cache (`unstable_cache`) per letture pubbliche a basso egress.
+ * Utilizzabile solo server-side.
+ */
+export function getCachedServiceSupabase() {
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  if (!serviceKey) {
+    throw new Error(
+      "SUPABASE_SERVICE_ROLE_KEY non configurata sul server: impossibile leggere i dati su Supabase.",
+    );
+  }
+  return createClient(supabaseUrl, serviceKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  });
+}
+
+/**
  * Client con privilegi di servizio (Service Role) per operazioni amministrative / checkout atomico.
  * Utilizzabile solo server-side.
  */

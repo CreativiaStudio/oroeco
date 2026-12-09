@@ -1,7 +1,7 @@
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { getAdminSessionFromRequest } from "@/lib/adminAuth";
-import { recordPosSaleDb } from "@/lib/db";
+import { CATALOG_CACHE_TAG, recordPosSaleDb } from "@/lib/db";
 
 export async function POST(req: Request) {
   const session = await getAdminSessionFromRequest(req);
@@ -14,6 +14,7 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
     const result = await recordPosSaleDb(body);
+    revalidateTag(CATALOG_CACHE_TAG);
     revalidatePath("/", "layout");
     return NextResponse.json({ success: true, result });
   } catch (error: any) {

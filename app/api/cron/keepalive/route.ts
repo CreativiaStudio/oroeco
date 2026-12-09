@@ -30,6 +30,21 @@ export async function GET(req: Request) {
       return NextResponse.json({ success: false, status: "error" }, { status: 500 });
     }
 
+    // Rotazione lossless notturna analytics: aggrega giorni conclusi e pota eventi raw > 30 giorni
+    try {
+      const { error: rollupErr } = await supabase.rpc("oroeco_rollup_and_prune_analytics", {
+        p_keep_days: 30,
+      });
+      if (rollupErr) {
+        console.warn("[Supabase KeepAlive] Avviso rollup analytics:", rollupErr.message);
+      }
+    } catch (rollupEx) {
+      console.warn(
+        "[Supabase KeepAlive] Eccezione rollup analytics:",
+        rollupEx instanceof Error ? rollupEx.message : rollupEx,
+      );
+    }
+
     const durationMs = Date.now() - startTime;
     return NextResponse.json(
       {

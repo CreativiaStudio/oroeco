@@ -4,6 +4,8 @@ import { CategoryExplorer } from "@/components/catalog/CategoryExplorer";
 import { getLiveProductsByCategory } from "@/lib/liveCatalog";
 import { categoryCopy, subcategoriesByCategory } from "@/lib/navigation";
 
+export const revalidate = 300;
+
 export const metadata: Metadata = {
   title: "Orologi — Alta Orologeria Uomo e Donna",
   description:

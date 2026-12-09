@@ -5,10 +5,10 @@ import { ChevronRight } from "lucide-react";
 import { ProductDetail } from "@/components/product/ProductDetail";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 import { ProductGrid } from "@/components/catalog/ProductGrid";
-import { getLiveAllApprovedProducts, getLiveProductBySlug } from "@/lib/liveCatalog";
+import { getLiveProductBySlug, getLiveRelatedProducts } from "@/lib/liveCatalog";
 import { BASE_URL, getProductPageSchema } from "@/lib/schema";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 300;
 
 interface ProductPageProps {
   params: Promise<{ slug: string }>;
@@ -39,12 +39,7 @@ export default async function ProductPage({ params }: ProductPageProps) {
   const product = await getLiveProductBySlug(slug);
   if (!product) notFound();
 
-  const allApproved = await getLiveAllApprovedProducts();
-  const related = allApproved
-    .filter(
-      (item) => item.category === product.category && item.id !== product.id,
-    )
-    .slice(0, 4);
+  const related = await getLiveRelatedProducts(product.category, product.id, 4);
 
   const categoryLabels: Record<string, string> = {
     gioielli: "Gioielli",

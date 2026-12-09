@@ -1,7 +1,7 @@
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
-import { recordPosSaleDb } from "@/lib/db";
+import { CATALOG_CACHE_TAG, recordPosSaleDb } from "@/lib/db";
 import { getStripeClient } from "@/lib/stripe";
 import { getServiceSupabase } from "@/lib/supabase";
 import { getLineDisplayName, getProductVariants } from "@/lib/variants";
@@ -193,6 +193,7 @@ export async function POST(req: Request) {
       sdiIdentifier: session.id,
     });
 
+    revalidateTag(CATALOG_CACHE_TAG);
     revalidatePath("/", "layout");
     return NextResponse.json({ received: true, saleNumber, result });
   } catch (err) {

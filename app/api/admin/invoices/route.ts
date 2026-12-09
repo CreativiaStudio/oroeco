@@ -1,6 +1,7 @@
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { getAdminSessionFromRequest } from "@/lib/adminAuth";
+import { CATALOG_CACHE_TAG } from "@/lib/db";
 import { parseFatturaPaXml } from "@/lib/fatturaPaParser";
 import { getServiceSupabase } from "@/lib/supabase";
 import type { ProductCategory } from "@/types/product";
@@ -325,6 +326,7 @@ export async function POST(req: Request) {
       },
     });
 
+    revalidateTag(CATALOG_CACHE_TAG);
     revalidatePath("/", "layout");
 
     return NextResponse.json({

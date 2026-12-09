@@ -6,9 +6,9 @@ import { LuxuryReveal } from "@/components/ui/LuxuryReveal";
 import { getBrandLogoCardOpticalClass, getBrandLogoPath } from "@/lib/brandLogos";
 import { isInStoreOnlyBrand, isRemovedBrand } from "@/lib/brandPolicy";
 import { getAllBrands } from "@/lib/catalog";
-import { getLiveAllApprovedProducts } from "@/lib/liveCatalog";
+import { getLiveBrandCounts } from "@/lib/liveCatalog";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 300;
 
 export const metadata: Metadata = {
   title: "Brand — Le Firme della Gioielleria",
@@ -29,11 +29,7 @@ export default async function BrandPage({
   if (initialFilter && brandList.some((brand) => brand.slug === initialFilter)) {
     redirect("/brand/" + initialFilter);
   }
-  const products = await getLiveAllApprovedProducts();
-  const countsMap = new Map<string, number>();
-  for (const p of products) {
-    countsMap.set(p.brandSlug, (countsMap.get(p.brandSlug) ?? 0) + 1);
-  }
+  const countsMap = await getLiveBrandCounts();
 
   return (
     <>
@@ -49,7 +45,7 @@ export default async function BrandPage({
         <div className="container-luxe grid grid-cols-1 items-stretch gap-6 py-16 sm:grid-cols-2 lg:grid-cols-4 lg:gap-8 sm:py-20">
           {brandList.map((brand, idx) => {
             const inStoreOnly = isInStoreOnlyBrand(brand.slug);
-            const count = countsMap.get(brand.slug) ?? 0;
+            const count = countsMap[brand.slug] ?? 0;
 
             return (
               <LuxuryReveal

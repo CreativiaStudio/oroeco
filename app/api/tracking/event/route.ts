@@ -111,6 +111,16 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true, ignored: "internal_path" }, { status: 200 });
     }
 
+    // Riduce traffico DB/egress: view_item_list è già inviato a GA4/GTM lato client senza saturare Supabase
+    if (eventName === "view_item_list") {
+      return NextResponse.json({
+        success: true,
+        event: eventName,
+        tracked: true,
+        sampled: "skipped_list",
+      });
+    }
+
     const hashedIp = crypto
       .createHash("sha256")
       .update(`${ip}-oroeco-privacy-salt`)

@@ -1,8 +1,8 @@
 import type { MetadataRoute } from "next";
-import { getLiveAllApprovedProducts } from "@/lib/liveCatalog";
+import { getLiveSitemapEntries } from "@/lib/liveCatalog";
 import { isRemovedBrand } from "@/lib/brandPolicy";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 3600;
 
 const BASE_URL = "https://www.oroeco.it";
 
@@ -32,17 +32,17 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }));
 
   try {
-    const products = await getLiveAllApprovedProducts();
+    const productEntries = await getLiveSitemapEntries();
     const brandSlugs = new Set<string>();
 
-    for (const product of products) {
-      if (product.brandSlug && !isRemovedBrand(product.brandSlug)) {
-        brandSlugs.add(product.brandSlug);
+    for (const entry of productEntries) {
+      if (entry.brandSlug && !isRemovedBrand(entry.brandSlug)) {
+        brandSlugs.add(entry.brandSlug);
       }
-      if (product.slug) {
+      if (entry.slug) {
         entries.push({
-          url: `${BASE_URL}/prodotto/${product.slug}`,
-          lastModified: now,
+          url: `${BASE_URL}/prodotto/${entry.slug}`,
+          lastModified: entry.updatedAt ? new Date(entry.updatedAt) : now,
           changeFrequency: "weekly",
           priority: 0.7,
         });

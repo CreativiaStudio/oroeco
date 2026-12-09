@@ -1,4 +1,6 @@
-import { getServiceSupabase } from "@/lib/supabase";
+import { cache } from "react";
+import { unstable_cache } from "next/cache";
+import { getCachedServiceSupabase, getServiceSupabase } from "@/lib/supabase";
 import {
   depleteVariantStock,
   normalizeAttributesWithVariants,
@@ -6,6 +8,10 @@ import {
 } from "@/lib/variants";
 import type { Product, Brand } from "@/types/product";
 import type { InventoryMovementType, InventoryTransaction } from "@/types/cassa";
+
+export const CATALOG_CACHE_TAG = "catalog";
+export const CATALOG_CACHE_SECONDS = 900;
+const PUBLIC_CACHE_PAGE_SIZE = 400;
 
 const VALID_MOVEMENT_TYPES: ReadonlySet<InventoryMovementType> = new Set([
   "pos_instore_sale",
@@ -198,34 +204,256 @@ export async function getDbBrands(): Promise<Brand[]> {
 }
 
 /**
- * Fetch ONLY approved public products using explicit non-sensitive column projection.
+ * Helper interno per scaricare un blocco paginato (400 righe max per restare ben sotto il
+ * limite di 2 MB per chiave di Next Data Cache) di prodotti pubblici approvati.
+ */
+async function queryPublicProductsPage(
+  pageIndex: number,
+  buildFilter?: (q: any) => any,
+): Promise<Product[]> {
+  const serviceClient = getCachedServiceSupabase();
+  const from = pageIndex * PUBLIC_CACHE_PAGE_SIZE;
+  const to = from + PUBLIC_CACHE_PAGE_SIZE - 1;
+  let query = serviceClient
+    .from("oroeco_products")
+    .select(PUBLIC_PRODUCT_COLUMNS)
+    .eq("approval_status", "approved");
+
+  if (buildFilter) {
+    query = buildFilter(query);
+  }
+
+  const { data, error } = await query
+    .order("created_at", { ascending: false })
+    .range(from, to);
+
+  if (error) {
+    console.error("Error fetching cached public products page from Supabase:", error);
+    throw error;
+  }
+
+  return (data || []).map((p) => mapDbRowToProduct(p, false));
+}
+
+const getCachedPublicChunk = unstable_cache(
+  async (pageIndex: number) => queryPublicProductsPage(pageIndex),
+  ["oroeco-public-products-chunk-v2"],
+  { revalidate: CATALOG_CACHE_SECONDS, tags: [CATALOG_CACHE_TAG] },
+);
+
+const getCachedCategoryChunk = unstable_cache(
+  async (category: string, pageIndex: number) =>
+    queryPublicProductsPage(pageIndex, (q) => q.eq("category", category)),
+  ["oroeco-public-category-chunk-v2"],
+  { revalidate: CATALOG_CACHE_SECONDS, tags: [CATALOG_CACHE_TAG] },
+);
+
+const getCachedChristmasChunk = unstable_cache(
+  async (pageIndex: number) =>
+    queryPublicProductsPage(pageIndex, (q) => q.or("is_christmas.eq.true,category.eq.natale")),
+  ["oroeco-public-christmas-chunk-v2"],
+  { revalidate: CATALOG_CACHE_SECONDS, tags: [CATALOG_CACHE_TAG] },
+);
+
+const getCachedBrandNameChunk = unstable_cache(
+  async (brandName: string, pageIndex: number) =>
+    queryPublicProductsPage(pageIndex, (q) => q.ilike("brand_name", brandName)),
+  ["oroeco-public-brand-chunk-v2"],
+  { revalidate: CATALOG_CACHE_SECONDS, tags: [CATALOG_CACHE_TAG] },
+);
+
+async function collectPagedCachedChunks(
+  fetchChunk: (pageIndex: number) => Promise<Product[]>,
+): Promise<Product[]> {
+  const all: Product[] = [];
+  for (let pageIndex = 0; pageIndex < 25; pageIndex += 1) {
+    const chunk = await fetchChunk(pageIndex);
+    if (!chunk || chunk.length === 0) break;
+    all.push(...chunk);
+    if (chunk.length < PUBLIC_CACHE_PAGE_SIZE) break;
+  }
+  return all;
+}
+
+/**
+ * Fetch ONLY approved public products using explicit non-sensitive column projection,
+ * cached per blocchi da 400 righe su Next Data Cache (tag "catalog").
  */
 export async function getPublicDbProducts(): Promise<Product[]> {
-  const serviceClient = getServiceSupabase();
-  const PAGE_SIZE = 1000;
-  const allRows: any[] = [];
+  return collectPagedCachedChunks((pageIndex) => getCachedPublicChunk(pageIndex));
+}
 
-  for (let offset = 0; offset < 10000; offset += PAGE_SIZE) {
+const getCachedPublicProductBySlugInternal = unstable_cache(
+  async (slug: string): Promise<Product | null> => {
+    const serviceClient = getCachedServiceSupabase();
+    const { data, error } = await serviceClient
+      .from("oroeco_products")
+      .select(PUBLIC_PRODUCT_COLUMNS)
+      .eq("slug", slug)
+      .eq("approval_status", "approved")
+      .maybeSingle();
+
+    if (error) {
+      console.error("Error fetching single public product from Supabase:", error);
+      throw error;
+    }
+
+    return data ? mapDbRowToProduct(data, false) : null;
+  },
+  ["oroeco-public-product-by-slug-v2"],
+  { revalidate: CATALOG_CACHE_SECONDS, tags: [CATALOG_CACHE_TAG] },
+);
+
+/**
+ * Query single approved product by slug (1.6 KB instead of full 1.4 MB catalog).
+ * Deduplicated per request with React cache() and cached globally with unstable_cache.
+ */
+export const getPublicProductBySlugDb = cache(
+  async (slug: string): Promise<Product | undefined> => {
+    const normalized = String(slug || "").trim();
+    if (!normalized) return undefined;
+    const product = await getCachedPublicProductBySlugInternal(normalized);
+    return product ?? undefined;
+  },
+);
+
+const getCachedRelatedProductsInternal = unstable_cache(
+  async (category: string, excludeId: string, limit: number): Promise<Product[]> => {
+    const serviceClient = getCachedServiceSupabase();
+    const { data, error } = await serviceClient
+      .from("oroeco_products")
+      .select(PUBLIC_PRODUCT_COLUMNS)
+      .eq("category", category)
+      .eq("approval_status", "approved")
+      .neq("id", excludeId)
+      .order("is_featured", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(limit);
+
+    if (error) {
+      console.error("Error fetching related public products from Supabase:", error);
+      throw error;
+    }
+
+    return (data || []).map((p) => mapDbRowToProduct(p, false));
+  },
+  ["oroeco-public-related-products-v2"],
+  { revalidate: CATALOG_CACHE_SECONDS, tags: [CATALOG_CACHE_TAG] },
+);
+
+export async function getRelatedPublicProductsDb(
+  category: string,
+  excludeId: string,
+  limit = 4,
+): Promise<Product[]> {
+  return getCachedRelatedProductsInternal(category, excludeId, limit);
+}
+
+const getCachedFeaturedHomeProductsInternal = unstable_cache(
+  async (limit: number): Promise<Product[]> => {
+    const serviceClient = getCachedServiceSupabase();
     const { data, error } = await serviceClient
       .from("oroeco_products")
       .select(PUBLIC_PRODUCT_COLUMNS)
       .eq("approval_status", "approved")
+      .order("is_featured", { ascending: false })
       .order("created_at", { ascending: false })
-      .range(offset, offset + PAGE_SIZE - 1);
+      .limit(limit);
 
     if (error) {
-      console.error("Error fetching public products from Supabase:", error);
-      if (allRows.length === 0) return [];
-      break;
+      console.error("Error fetching featured home products from Supabase:", error);
+      throw error;
     }
 
-    if (!data || data.length === 0) break;
-    allRows.push(...data);
-    if (data.length < PAGE_SIZE) break;
-  }
+    return (data || []).map((p) => mapDbRowToProduct(p, false));
+  },
+  ["oroeco-public-home-featured-v2"],
+  { revalidate: CATALOG_CACHE_SECONDS, tags: [CATALOG_CACHE_TAG] },
+);
 
-  return allRows.map((p) => mapDbRowToProduct(p, false));
+export async function getPublicFeaturedProductsDb(limit = 40): Promise<Product[]> {
+  return getCachedFeaturedHomeProductsInternal(limit);
 }
+
+export async function getPublicProductsByCategoryDb(category: string): Promise<Product[]> {
+  return collectPagedCachedChunks((pageIndex) => getCachedCategoryChunk(category, pageIndex));
+}
+
+export async function getPublicChristmasProductsDb(): Promise<Product[]> {
+  return collectPagedCachedChunks((pageIndex) => getCachedChristmasChunk(pageIndex));
+}
+
+export async function getPublicProductsByBrandNameDb(brandName: string): Promise<Product[]> {
+  const cleanName = String(brandName || "").trim();
+  if (!cleanName) return [];
+  return collectPagedCachedChunks((pageIndex) => getCachedBrandNameChunk(cleanName, pageIndex));
+}
+
+export const getPublicBrandCountsDb = unstable_cache(
+  async (): Promise<Record<string, number>> => {
+    const serviceClient = getCachedServiceSupabase();
+    const PAGE_SIZE = 1000;
+    const counts: Record<string, number> = {};
+
+    for (let offset = 0; offset < 10000; offset += PAGE_SIZE) {
+      const { data, error } = await serviceClient
+        .from("oroeco_products")
+        .select("brand_name")
+        .eq("approval_status", "approved")
+        .range(offset, offset + PAGE_SIZE - 1);
+
+      if (error) {
+        console.error("Error fetching public brand counts from Supabase:", error);
+        throw error;
+      }
+      if (!data || data.length === 0) break;
+      for (const row of data) {
+        const slug = buildBrandSlug(row.brand_name);
+        if (slug) counts[slug] = (counts[slug] || 0) + 1;
+      }
+      if (data.length < PAGE_SIZE) break;
+    }
+
+    return counts;
+  },
+  ["oroeco-public-brand-counts-v2"],
+  { revalidate: CATALOG_CACHE_SECONDS, tags: [CATALOG_CACHE_TAG] },
+);
+
+export const getPublicSitemapEntriesDb = unstable_cache(
+  async (): Promise<Array<{ slug: string; brandSlug: string; updatedAt: string | null }>> => {
+    const serviceClient = getCachedServiceSupabase();
+    const PAGE_SIZE = 1000;
+    const entries: Array<{ slug: string; brandSlug: string; updatedAt: string | null }> = [];
+
+    for (let offset = 0; offset < 10000; offset += PAGE_SIZE) {
+      const { data, error } = await serviceClient
+        .from("oroeco_products")
+        .select("slug,brand_name,updated_at")
+        .eq("approval_status", "approved")
+        .range(offset, offset + PAGE_SIZE - 1);
+
+      if (error) {
+        console.error("Error fetching sitemap entries from Supabase:", error);
+        throw error;
+      }
+      if (!data || data.length === 0) break;
+      for (const row of data) {
+        if (!row.slug) continue;
+        entries.push({
+          slug: String(row.slug),
+          brandSlug: buildBrandSlug(row.brand_name),
+          updatedAt: row.updated_at ? String(row.updated_at) : null,
+        });
+      }
+      if (data.length < PAGE_SIZE) break;
+    }
+
+    return entries;
+  },
+  ["oroeco-public-sitemap-entries-v2"],
+  { revalidate: 3600, tags: [CATALOG_CACHE_TAG] },
+);
 
 /**
  * Fetch all products (including Solo Cassa and supplier costs) — RESERVED FOR AUTHENTICATED ADMIN API ONLY.

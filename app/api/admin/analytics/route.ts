@@ -4,7 +4,7 @@ import { getServiceSupabase } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
-type RangeKey = "launch" | "today" | "7d" | "30d" | "90d" | "all";
+type RangeKey = "today" | "7d" | "30d" | "90d" | "all";
 
 const CHANNEL_LABELS: Readonly<Record<string, string>> = {
   google_organic: "Google Organico",
@@ -19,8 +19,6 @@ const CHANNEL_LABELS: Readonly<Record<string, string>> = {
   other: "Altri Canali",
 };
 
-const LAUNCH_DATE_ISO = "2026-12-07T00:00:00.000Z";
-
 function resolveStartDate(range: string | null): { key: RangeKey; startIso: string | null; days: number } {
   const now = new Date();
   switch (range) {
@@ -29,11 +27,6 @@ function resolveStartDate(range: string | null): { key: RangeKey; startIso: stri
       start.setUTCHours(0, 0, 0, 0);
       return { key: "today", startIso: start.toISOString(), days: 1 };
     }
-    case "7d": {
-      const start = new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000);
-      start.setUTCHours(0, 0, 0, 0);
-      return { key: "7d", startIso: start.toISOString(), days: 7 };
-    }
     case "90d": {
       const start = new Date(now.getTime() - 89 * 24 * 60 * 60 * 1000);
       start.setUTCHours(0, 0, 0, 0);
@@ -41,18 +34,25 @@ function resolveStartDate(range: string | null): { key: RangeKey; startIso: stri
     }
     case "all":
       return { key: "all", startIso: null, days: 30 };
-    case "30d": {
+    case "30d":
+    case "launch": {
       const start = new Date(now.getTime() - 29 * 24 * 60 * 60 * 1000);
       start.setUTCHours(0, 0, 0, 0);
       return { key: "30d", startIso: start.toISOString(), days: 30 };
     }
-    case "launch":
+    case "7d":
     default: {
-      const launchDate = new Date(LAUNCH_DATE_ISO);
-      const diffDays = Math.max(3, Math.ceil((now.getTime() - launchDate.getTime()) / (24 * 60 * 60 * 1000)));
-      return { key: "launch", startIso: LAUNCH_DATE_ISO, days: diffDays };
+      const start = new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000);
+      start.setUTCHours(0, 0, 0, 0);
+      return { key: "7d", startIso: start.toISOString(), days: 7 };
     }
   }
+}
+
+function nextUtcDayIso(dateKey: string): string {
+  const d = new Date(`${dateKey}T00:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString();
 }
 
 function toDayKey(iso: string): string {
@@ -111,36 +111,17 @@ export async function GET(req: Request) {
     const startDateOnly = startIso ? startIso.slice(0, 10) : null;
     const sb = getServiceSupabase();
 
-    // Pagina gli eventi analytics first-party nel periodo fino a 10.000 righe
-    const eventsPromise = (async () => {
-      const all: any[] = [];
-      const PAGE = 1000;
-      for (let offset = 0; offset < 10000; offset += PAGE) {
-        let q = sb
-          .from("oroeco_analytics_events")
-          .select(
-            "event_name,visitor_id,session_id,page_path,traffic_channel,device_type,product_sku,product_name,product_brand,event_value,metadata,created_at",
-          )
-          .order("created_at", { ascending: false })
-          .range(offset, offset + PAGE - 1);
-        if (startIso) q = q.gte("created_at", startIso);
-        const { data, error } = await q;
-        if (error) {
-          console.error("[API Admin Analytics] Errore oroeco_analytics_events:", error.message);
-          break;
-        }
-        if (!data || data.length === 0) break;
-        all.push(...data);
-        if (data.length < PAGE) break;
-      }
-      return all;
-    })();
-
     let ga4Query = sb
       .from("oroeco_ga4_snapshots")
       .select("*")
       .order("snapshot_date", { ascending: true });
     if (startDateOnly) ga4Query = ga4Query.gte("snapshot_date", startDateOnly);
+
+    let rollupQuery = sb
+      .from("oroeco_analytics_daily_rollup")
+      .select("*")
+      .order("rollup_date", { ascending: true });
+    if (startDateOnly) rollupQuery = rollupQuery.gte("rollup_date", startDateOnly);
 
     const cartsPromise = sb
       .from("oroeco_abandoned_carts")
@@ -171,9 +152,9 @@ export async function GET(req: Request) {
       .eq("action", "APPOINTMENT_BOOKED");
     if (startIso) appointmentsQuery = appointmentsQuery.gte("created_at", startIso);
 
-    const [events, ga4Res, cartsRes, salesRes, consentsRes, appointmentsRes] = await Promise.all([
-      eventsPromise,
+    const [ga4Res, rollupRes, cartsRes, salesRes, consentsRes, appointmentsRes] = await Promise.all([
       ga4Query,
+      rollupQuery,
       cartsPromise,
       salesQuery,
       consentsQuery,
@@ -183,11 +164,15 @@ export async function GET(req: Request) {
     const ga4Rows = ga4Res.data || [];
     const ga4ByDate = new Map<string, any>();
     let latestGa4SyncedAt: string | null = null;
+    let latestGa4Date: string | null = null;
     let latestGa4Breakdown: any = null;
 
     for (const row of ga4Rows) {
       const dk = String(row.snapshot_date || "").slice(0, 10);
-      if (dk) ga4ByDate.set(dk, row);
+      if (dk) {
+        ga4ByDate.set(dk, row);
+        if (!latestGa4Date || dk > latestGa4Date) latestGa4Date = dk;
+      }
       if (row.synced_at && (!latestGa4SyncedAt || String(row.synced_at) > latestGa4SyncedAt)) {
         latestGa4SyncedAt = String(row.synced_at);
       }
@@ -196,10 +181,63 @@ export async function GET(req: Request) {
       }
     }
 
-    // Eventi live raccolti DOPO l'ultima sincronizzazione GA4 per evitare doppi conteggi
-    const postSyncEvents = latestGa4SyncedAt
-      ? events.filter((ev) => String(ev.created_at || "") > latestGa4SyncedAt!)
-      : events;
+    // Rollup giornalieri compatti per giorni non già coperti dagli snapshot GA4
+    const rollupRows = (rollupRes.data || []).filter((r: any) => {
+      const dk = String(r.rollup_date || "").slice(0, 10);
+      return dk && !ga4ByDate.has(dk);
+    });
+    const rollupByDate = new Map<string, any>();
+    let latestRollupDate: string | null = null;
+    for (const r of rollupRows) {
+      const dk = String(r.rollup_date || "").slice(0, 10);
+      if (!dk) continue;
+      rollupByDate.set(dk, r);
+      if (!latestRollupDate || dk > latestRollupDate) latestRollupDate = dk;
+    }
+
+    // Calcola il limite minimo per interrogare solo eventi grezzi davvero necessari (riduce al minimo l'egress DB)
+    const rawFloorCandidates: string[] = [];
+    if (startIso) rawFloorCandidates.push(startIso);
+    if (latestGa4SyncedAt) rawFloorCandidates.push(latestGa4SyncedAt);
+    if (
+      latestRollupDate &&
+      (!latestGa4Date || (startDateOnly && startDateOnly > latestGa4Date))
+    ) {
+      rawFloorCandidates.push(nextUtcDayIso(latestRollupDate));
+    }
+    const effectiveRawStartIso = rawFloorCandidates.length
+      ? rawFloorCandidates.reduce((max, cur) => (cur > max ? cur : max))
+      : null;
+
+    const events: any[] = [];
+    const PAGE = 1000;
+    for (let offset = 0; offset < 10000; offset += PAGE) {
+      let q = sb
+        .from("oroeco_analytics_events")
+        .select(
+          "event_name,visitor_id,session_id,page_path,traffic_channel,device_type,product_sku,product_name,product_brand,event_value,metadata,created_at",
+        )
+        .order("created_at", { ascending: false })
+        .range(offset, offset + PAGE - 1);
+      if (effectiveRawStartIso) q = q.gte("created_at", effectiveRawStartIso);
+      const { data, error } = await q;
+      if (error) {
+        console.error("[API Admin Analytics] Errore oroeco_analytics_events:", error.message);
+        break;
+      }
+      if (!data || data.length === 0) break;
+      events.push(...data);
+      if (data.length < PAGE) break;
+    }
+
+    // Eventi live raccolti DOPO l'ultima sincronizzazione GA4 e non già consolidati nei rollup
+    const postSyncEvents = events.filter((ev) => {
+      const createdAt = String(ev.created_at || "");
+      if (latestGa4SyncedAt && createdAt <= latestGa4SyncedAt) return false;
+      const dk = toDayKey(createdAt);
+      if (dk && rollupByDate.has(dk)) return false;
+      return true;
+    });
 
     const liveVisitors = new Set<string>();
     const liveSessions = new Set<string>();
@@ -229,6 +267,86 @@ export async function GET(req: Request) {
     const postPageStats = new Map<string, { views: number; visitors: Set<string> }>();
     const productStats = new Map<string, { sku: string; name: string; brand: string; views: number; addToCart: number }>();
     const brandStats = new Map<string, { brand: string; views: number; addToCart: number }>();
+
+    // Aggrega prima i giorni storici consolidati nei rollup (1 riga compatta per giorno)
+    let rollupVisitorsSum = 0;
+    let rollupSessionsSum = 0;
+    let rollupPageViewsSum = 0;
+    let rollupProductViewsSum = 0;
+    let rollupPdpVisitorsSum = 0;
+    let rollupAddToCartSum = 0;
+    let rollupCartVisitorsSum = 0;
+    let rollupCheckoutCountSum = 0;
+    let rollupCheckoutVisitorsSum = 0;
+    let rollupBuyerVisitorsSum = 0;
+    const rollupChannelTotals = new Map<string, { visitors: number; sessions: number }>();
+    const rollupDevicesTotals = { mobile: 0, desktop: 0, tablet: 0 };
+    const rollupPageTotals = new Map<string, { views: number; uniqueVisitors: number }>();
+
+    for (const r of rollupRows) {
+      rollupVisitorsSum += Number(r.unique_visitors || 0);
+      rollupSessionsSum += Number(r.unique_sessions || 0);
+      rollupPageViewsSum += Number(r.page_views || 0);
+      rollupProductViewsSum += Number(r.product_views || 0);
+      rollupPdpVisitorsSum += Number(r.pdp_visitors || 0);
+      rollupAddToCartSum += Number(r.add_to_cart || 0);
+      rollupCartVisitorsSum += Number(r.cart_visitors || 0);
+      rollupCheckoutCountSum += Number(r.begin_checkout || 0);
+      rollupCheckoutVisitorsSum += Number(r.checkout_visitors || 0);
+      rollupBuyerVisitorsSum += Number(r.buyer_visitors || 0);
+      whatsappClicks += Number(r.whatsapp_clicks || 0);
+      phoneClicks += Number(r.phone_clicks || 0);
+      leadEventsCount += Number(r.leads_count || 0);
+
+      if (Array.isArray(r.channels)) {
+        for (const c of r.channels) {
+          const chKey = String(c?.key || "direct");
+          const prev = rollupChannelTotals.get(chKey) || { visitors: 0, sessions: 0 };
+          prev.visitors += Number(c?.visitors || 0);
+          prev.sessions += Number(c?.sessions ?? c?.events ?? 0);
+          rollupChannelTotals.set(chKey, prev);
+        }
+      }
+      if (r.devices && typeof r.devices === "object") {
+        rollupDevicesTotals.desktop += Number(r.devices.desktop?.visitors || 0);
+        rollupDevicesTotals.mobile += Number(r.devices.mobile?.visitors || 0);
+        rollupDevicesTotals.tablet += Number(r.devices.tablet?.visitors || 0);
+      }
+      if (Array.isArray(r.top_pages)) {
+        for (const pg of r.top_pages) {
+          const p = String(pg?.path || "/");
+          const prev = rollupPageTotals.get(p) || { views: 0, uniqueVisitors: 0 };
+          prev.views += Number(pg?.views || 0);
+          prev.uniqueVisitors += Number(pg?.uniqueVisitors || 0);
+          rollupPageTotals.set(p, prev);
+        }
+      }
+      if (Array.isArray(r.top_products)) {
+        for (const pr of r.top_products) {
+          const sku = String(pr?.sku || pr?.name || "N/D");
+          const prev = productStats.get(sku) || {
+            sku,
+            name: String(pr?.name || sku),
+            brand: String(pr?.brand || "ORO&CO"),
+            views: 0,
+            addToCart: 0,
+          };
+          prev.views += Number(pr?.views || 0);
+          prev.addToCart += Number(pr?.addToCart || 0);
+          productStats.set(sku, prev);
+        }
+      }
+      if (Array.isArray(r.top_brands)) {
+        for (const br of r.top_brands) {
+          const brand = String(br?.brand || "").trim();
+          if (!brand) continue;
+          const prev = brandStats.get(brand) || { brand, views: 0, addToCart: 0 };
+          prev.views += Number(br?.views || 0);
+          prev.addToCart += Number(br?.addToCart || 0);
+          brandStats.set(brand, prev);
+        }
+      }
+    }
 
     for (const ev of postSyncEvents) {
       const visitorId = String(ev.visitor_id || "");
@@ -370,8 +488,22 @@ export async function GET(req: Request) {
     const analyticsAccepted = consents.filter((c) => Boolean(c.categories?.analytics)).length;
     const marketingAccepted = consents.filter((c) => Boolean(c.categories?.marketing)).length;
 
-    // Serie giornaliera continua (GA4 storico + live events post-sync nello stesso giorno e giorni futuri)
-    const seriesDays = Math.min(90, Math.max(1, days));
+    // Serie giornaliera continua (GA4 storico + rollup compatti + live events di giornata)
+    let seriesDays = Math.min(90, Math.max(1, days));
+    if (rangeKey === "all") {
+      const oldestCandidates = [
+        ...Array.from(ga4ByDate.keys()),
+        ...Array.from(rollupByDate.keys()),
+        ...Array.from(dailyLiveMap.keys()),
+      ].sort();
+      if (oldestCandidates.length > 0) {
+        const diff = Math.ceil(
+          (Date.now() - new Date(`${oldestCandidates[0]}T00:00:00.000Z`).getTime()) /
+            (24 * 60 * 60 * 1000),
+        ) + 1;
+        seriesDays = Math.min(90, Math.max(1, diff));
+      }
+    }
     const dailySeries: Array<{
       date: string;
       label: string;
@@ -386,17 +518,31 @@ export async function GET(req: Request) {
       const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
       const isoDay = d.toISOString().slice(0, 10);
       const ga4 = ga4ByDate.get(isoDay);
+      const rollup = rollupByDate.get(isoDay);
       const liveDay = dailyLiveMap.get(isoDay);
       const consentDay = consentDayMap.get(isoDay);
 
+      const baseVisitors = ga4
+        ? (ga4.active_users || 0)
+        : rollup
+          ? Number(rollup.unique_visitors || 0)
+          : 0;
       const visitors = Math.max(
-        (ga4?.active_users || 0) + (liveDay ? liveDay.visitors.size : 0),
+        baseVisitors + (liveDay ? liveDay.visitors.size : 0),
         consentDay ? consentDay.visitors.size : 0,
       );
-      const sessionsCount = (ga4?.sessions || 0) + (liveDay ? liveDay.sessions.size : 0);
-      const pageViewsCount = (ga4?.screen_page_views || 0) + (liveDay ? liveDay.pageViews : 0);
-      const productViewsCount = (ga4?.view_item_count || 0) + (liveDay ? liveDay.productViews : 0);
-      const addToCartCountDay = (ga4?.add_to_cart_count || 0) + (liveDay ? liveDay.addToCart : 0);
+      const sessionsCount =
+        (ga4 ? (ga4.sessions || 0) : rollup ? Number(rollup.unique_sessions || 0) : 0) +
+        (liveDay ? liveDay.sessions.size : 0);
+      const pageViewsCount =
+        (ga4 ? (ga4.screen_page_views || 0) : rollup ? Number(rollup.page_views || 0) : 0) +
+        (liveDay ? liveDay.pageViews : 0);
+      const productViewsCount =
+        (ga4 ? (ga4.view_item_count || 0) : rollup ? Number(rollup.product_views || 0) : 0) +
+        (liveDay ? liveDay.productViews : 0);
+      const addToCartCountDay =
+        (ga4 ? (ga4.add_to_cart_count || 0) : rollup ? Number(rollup.add_to_cart || 0) : 0) +
+        (liveDay ? liveDay.addToCart : 0);
 
       dailySeries.push({
         date: isoDay,
@@ -411,7 +557,7 @@ export async function GET(req: Request) {
       });
     }
 
-    // Totali aggregati GA4 + live post-sync
+    // Totali aggregati GA4 + rollup compatti + live post-sync
     const ga4FirstVisitsSum = ga4Rows.reduce((s, r) => s + Number(r.first_visit_count || 0), 0);
     const ga4UsersDailySum = ga4Rows.reduce((s, r) => s + Number(r.active_users || 0), 0);
     const ga4SessionsSum = ga4Rows.reduce((s, r) => s + Number(r.sessions || 0), 0);
@@ -424,16 +570,20 @@ export async function GET(req: Request) {
 
     const uniqueVisitors =
       rangeKey === "today"
-        ? Math.max(ga4UsersDailySum + liveVisitors.size, consentVisitorsSet.size)
-        : Math.max(ga4FirstVisitsSum + liveVisitors.size, ga4UsersDailySum > 0 ? ga4FirstVisitsSum + liveVisitors.size : 0, consentVisitorsSet.size);
+        ? Math.max(ga4UsersDailySum + rollupVisitorsSum + liveVisitors.size, consentVisitorsSet.size)
+        : Math.max(
+            ga4FirstVisitsSum + rollupVisitorsSum + liveVisitors.size,
+            ga4UsersDailySum > 0 ? ga4FirstVisitsSum + rollupVisitorsSum + liveVisitors.size : 0,
+            consentVisitorsSet.size,
+          );
 
-    const uniqueSessions = ga4SessionsSum + liveSessions.size;
-    const pageViews = ga4PageViewsSum + livePageViews;
-    const productViews = ga4ViewItemSum + liveProductViews;
-    const addToCartCount = ga4AddToCartSum + liveAddToCart;
-    const checkoutCount = ga4CheckoutSum + liveCheckoutCount;
+    const uniqueSessions = ga4SessionsSum + rollupSessionsSum + liveSessions.size;
+    const pageViews = ga4PageViewsSum + rollupPageViewsSum + livePageViews;
+    const productViews = ga4ViewItemSum + rollupProductViewsSum + liveProductViews;
+    const addToCartCount = ga4AddToCartSum + rollupAddToCartSum + liveAddToCart;
+    const checkoutCount = ga4CheckoutSum + rollupCheckoutCountSum + liveCheckoutCount;
 
-    // Canali (GA4 breakdown nel periodo multi-giorno + post-sync live)
+    // Canali (GA4 breakdown nel periodo multi-giorno + rollup + post-sync live)
     const mergedChannels = new Map<string, { label: string; visitors: number; sessions: number }>();
     const includeBreakdown = rangeKey !== "today" && latestGa4Breakdown;
 
@@ -445,6 +595,13 @@ export async function GET(req: Request) {
         prev.sessions += Number(s.sessions || 0);
         mergedChannels.set(mapped.key, prev);
       }
+    }
+    for (const [key, val] of rollupChannelTotals.entries()) {
+      const label = CHANNEL_LABELS[key] || key;
+      const prev = mergedChannels.get(key) || { label, visitors: 0, sessions: 0 };
+      prev.visitors += val.visitors;
+      prev.sessions += val.sessions;
+      mergedChannels.set(key, prev);
     }
     for (const [key, val] of postChannelMap.entries()) {
       const label = CHANNEL_LABELS[key] || key;
@@ -472,7 +629,11 @@ export async function GET(req: Request) {
       .sort((a, b) => b.events - a.events || b.visitors - a.visitors);
 
     // Dispositivi
-    const devBase = { mobile: 0, desktop: 0, tablet: 0 };
+    const devBase = {
+      mobile: rollupDevicesTotals.mobile,
+      desktop: rollupDevicesTotals.desktop,
+      tablet: rollupDevicesTotals.tablet,
+    };
     if (includeBreakdown && Array.isArray(latestGa4Breakdown.devices)) {
       for (const d of latestGa4Breakdown.devices) {
         const k: "mobile" | "tablet" | "desktop" =
@@ -506,7 +667,7 @@ export async function GET(req: Request) {
       },
     ];
 
-    // Top Pagine (GA4 + live post-sync)
+    // Top Pagine (GA4 + rollup + live post-sync)
     const mergedPages = new Map<string, { views: number; uniqueVisitors: number }>();
     if (includeBreakdown && Array.isArray(latestGa4Breakdown.topPages)) {
       for (const pg of latestGa4Breakdown.topPages) {
@@ -517,6 +678,12 @@ export async function GET(req: Request) {
           uniqueVisitors: Number(pg.uniqueVisitors || 0),
         });
       }
+    }
+    for (const [path, ps] of rollupPageTotals.entries()) {
+      const prev = mergedPages.get(path) || { views: 0, uniqueVisitors: 0 };
+      prev.views += ps.views;
+      prev.uniqueVisitors += ps.uniqueVisitors;
+      mergedPages.set(path, prev);
     }
     for (const [path, ps] of postPageStats.entries()) {
       const prev = mergedPages.get(path) || { views: 0, uniqueVisitors: 0 };
@@ -610,12 +777,15 @@ export async function GET(req: Request) {
     );
 
     const effectivePdpVisitors = Math.max(
-      pdpVisitors.size,
-      includeBreakdown ? Number(latestGa4Breakdown?.viewItemUsers || 0) : 0,
-      productViews > 0 ? Math.min(uniqueVisitors, Math.max(pdpVisitors.size, 1)) : 0,
+      pdpVisitors.size + rollupPdpVisitorsSum,
+      includeBreakdown ? Number(latestGa4Breakdown?.viewItemUsers || 0) + rollupPdpVisitorsSum : 0,
+      productViews > 0 ? Math.min(uniqueVisitors, Math.max(pdpVisitors.size + rollupPdpVisitorsSum, 1)) : 0,
     );
-    const effectiveCartUsers = Math.max(cartVisitors.size, recoverableCartsInRange.length);
-    const effectiveBuyers = Math.max(buyerVisitors.size, onlineSalesCount);
+    const effectiveCartUsers = Math.max(
+      cartVisitors.size + rollupCartVisitorsSum,
+      recoverableCartsInRange.length,
+    );
+    const effectiveBuyers = Math.max(buyerVisitors.size + rollupBuyerVisitorsSum, onlineSalesCount);
 
     const pdpRate =
       uniqueVisitors > 0 ? Number(((effectivePdpVisitors / uniqueVisitors) * 100).toFixed(1)) : 0;
@@ -625,7 +795,7 @@ export async function GET(req: Request) {
         : 0;
     const checkoutRate =
       effectiveCartUsers > 0
-        ? Number(((checkoutVisitors.size / effectiveCartUsers) * 100).toFixed(1))
+        ? Number((((checkoutVisitors.size + rollupCheckoutVisitorsSum) / effectiveCartUsers) * 100).toFixed(1))
         : 0;
     const conversionRate =
       uniqueVisitors > 0 ? Number(((effectiveBuyers / uniqueVisitors) * 100).toFixed(2)) : 0;
@@ -704,7 +874,7 @@ export async function GET(req: Request) {
           visitors: uniqueVisitors,
           productVisitors: effectivePdpVisitors,
           cartVisitors: effectiveCartUsers,
-          checkoutVisitors: checkoutVisitors.size,
+          checkoutVisitors: checkoutVisitors.size + rollupCheckoutVisitorsSum,
           buyers: effectiveBuyers,
           pdpRate,
           cartRate,
@@ -720,6 +890,8 @@ export async function GET(req: Request) {
         abandonedCarts: mappedCarts,
         trackingStatus: {
           firstPartyEnabled: true,
+          autoRotationEnabled: true,
+          rawRetentionDays: 30,
           ga4Synced: ga4Rows.length > 0,
           ga4Configured: Boolean((process.env.NEXT_PUBLIC_GA4_ID || "").trim()),
           gtmConfigured: Boolean((process.env.NEXT_PUBLIC_GTM_ID || "").trim()),
