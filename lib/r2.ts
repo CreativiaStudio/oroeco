@@ -6,6 +6,7 @@ import {
   HeadObjectCommand,
 } from "@aws-sdk/client-s3";
 import { R2_PUBLIC_URL } from "./media";
+import { matchesCodeSubstring } from "./search";
 
 const ACCOUNT_ID = process.env.R2_ACCOUNT_ID || "";
 const ACCESS_KEY_ID = process.env.R2_ACCESS_KEY_ID || "";
@@ -102,8 +103,8 @@ export async function listR2Objects(options?: {
   if (search) {
     items = items.filter(
       (item) =>
-        item.filename.toLowerCase().includes(search) ||
-        item.key.toLowerCase().includes(search)
+        matchesCodeSubstring(item.filename, search) ||
+        matchesCodeSubstring(item.key, search)
     );
   }
 

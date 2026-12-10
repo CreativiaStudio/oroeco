@@ -1,3 +1,4 @@
+import { matchesCodeExact, matchesProductSearch } from "@/lib/search";
 import type { Brand, Product, ProductCategory } from "@/types/product";
 
 /* ------------------------------------------------------------------ *
@@ -1589,34 +1590,33 @@ export function getNewArrivals(): Product[] {
     .slice(0, 8);
 }
 
-/** Ricerca full-text semplice su nome, brand, sku, barcode e tag. */
+/** Ricerca full-text semplice su nome, brand, sku, barcode e tag (insensibile ai separatori). */
 export function searchProducts(query: string): Product[] {
-  const needle = query.trim().toLowerCase();
+  const needle = query.trim();
   if (!needle) return [];
-  return products.filter((product) => {
-    const haystack = [
-      product.name,
-      product.brand,
-      product.sku,
-      product.barcode,
-      product.category,
-      product.subcategoryLabel,
-      ...product.tags,
-    ]
-      .join(" ")
-      .toLowerCase();
-    return haystack.includes(needle);
-  });
+  return products.filter((product) =>
+    matchesProductSearch(product, needle, {
+      includeTags: true,
+      extraText: [product.category],
+    }),
+  );
 }
 
-/** Lookup rapido per codice a barre (pistola ottica) o SKU. */
+/** Lookup rapido per codice a barre (pistola ottica) o SKU (con fallback senza separatori). */
 export function findProductByCode(code: string): Product | undefined {
   const needle = code.trim();
   if (!needle) return undefined;
-  return products.find(
-    (product) =>
-      product.barcode === needle ||
-      product.sku.toLowerCase() === needle.toLowerCase(),
+  return (
+    products.find(
+      (product) =>
+        product.barcode === needle ||
+        product.sku.toLowerCase() === needle.toLowerCase(),
+    ) ??
+    products.find(
+      (product) =>
+        matchesCodeExact(product.barcode, needle) ||
+        matchesCodeExact(product.sku, needle),
+    )
   );
 }
 

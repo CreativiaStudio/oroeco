@@ -190,6 +190,53 @@ test("findProductAndVariantByCode gestisce prodotti singoli, barcode condivisi e
   assert.equal(findProductAndVariantByCode(catalog, "0000000"), null);
 });
 
+test("findProductAndVariantByCode supporta codici SKU e barcode variante senza trattini mantenendo priorità esatta", () => {
+  const villeroyParent = makeProduct({
+    id: "villeroy-parent",
+    sku: "10-1621-9674",
+    barcode: "4003686357426",
+    attributes: {},
+  });
+
+  const variantDashed = makeProduct({
+    id: "villeroy-variants",
+    sku: "10-1621-0000",
+    barcode: "4003686000000",
+    attributes: {
+      variants: [
+        { id: "bianco", label: "Bianco", image: "1", stock: 2, barcode: "10-1621-8405-A" },
+        { id: "nero", label: "Nero", image: "2", stock: 1, barcode: "10-1621-8405-B" },
+      ],
+    },
+  });
+
+  const exactConflictA = makeProduct({
+    id: "exact-a",
+    sku: "1016219674",
+    barcode: "9999999999991",
+    attributes: {},
+  });
+
+  const catalog = [villeroyParent, variantDashed];
+
+  // Lookup padre senza trattini e con spazi
+  assert.equal(findProductAndVariantByCode(catalog, "1016219674")?.product.id, "villeroy-parent");
+  assert.equal(findProductAndVariantByCode(catalog, "10 1621 9674")?.product.id, "villeroy-parent");
+
+  // Lookup barcode variante senza trattini -> 0-click sulla variante corretta
+  const varMatch = findProductAndVariantByCode(catalog, "1016218405b");
+  assert.equal(varMatch?.product.id, "villeroy-variants");
+  assert.equal(varMatch?.needsVariantSelection, false);
+  assert.equal(varMatch?.variant?.id, "nero");
+
+  // Priorità match esatto su match normalizzato
+  const prioritized = findProductAndVariantByCode([villeroyParent, exactConflictA], "1016219674");
+  assert.equal(prioritized?.product.id, "exact-a");
+
+  // Query di soli separatori -> null
+  assert.equal(findProductAndVariantByCode(catalog, "---"), null);
+});
+
 test("getCartItemKey e getLineDisplayName distinguono due varianti dello stesso prodotto", () => {
   const k1 = getCartItemKey("prod-a4140", "pupazzo-verde");
   const k2 = getCartItemKey("prod-a4140", "babbo-rosso");

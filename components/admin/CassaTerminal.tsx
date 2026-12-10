@@ -33,6 +33,7 @@ import { AuraReceiptModal } from "@/components/admin/AuraReceiptModal";
 import { SdiInvoiceModal } from "@/components/admin/SdiInvoiceModal";
 import { SmartImage } from "@/components/ui/SmartImage";
 import { getAllProducts } from "@/lib/catalog";
+import { matchesProductSearch } from "@/lib/search";
 import { playPosBeep, useBarcodeScanner } from "@/lib/useBarcodeScanner";
 import { cn, formatPrice } from "@/lib/utils";
 import {
@@ -565,15 +566,14 @@ export function CassaTerminal() {
   );
 
   const searchResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
+    if (!searchQuery.trim()) return [];
     return liveProducts
       .filter((p) => {
-        const variantsText = getProductVariants(p)
-          .map((v) => `${v.label} ${v.barcode || ""}`)
-          .join(" ");
-        const haystack = `${p.name} ${p.brand} ${p.sku} ${p.barcode} ${p.subcategoryLabel} ${variantsText}`.toLowerCase();
-        return haystack.includes(q);
+        const variants = getProductVariants(p);
+        return matchesProductSearch(p, searchQuery, {
+          extraText: variants.map((v) => v.label),
+          variantCodes: variants.map((v) => v.barcode),
+        });
       })
       .slice(0, 8);
   }, [searchQuery, liveProducts]);

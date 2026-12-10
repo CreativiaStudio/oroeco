@@ -20,6 +20,8 @@ import {
 } from "@/lib/brandLogos";
 import { isInStoreOnlyBrand } from "@/lib/brandPolicy";
 import { mainNav, type NavItem } from "@/lib/navigation";
+import { matchesProductSearch } from "@/lib/search";
+import { getProductVariants } from "@/lib/variants";
 import type { Product } from "@/types/product";
 import { cn, formatPrice } from "@/lib/utils";
 import { selectTotalItems, useCartStore } from "@/store/useCartStore";
@@ -222,16 +224,17 @@ export function Header() {
 
   const results = useMemo(() => {
     if (!liveProducts) return [];
-    const q = query.trim().toLowerCase();
+    const q = query.trim();
     if (!q) return liveProducts.filter((p) => p.isFeatured).slice(0, 6);
     return liveProducts
-      .filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          p.brand.toLowerCase().includes(q) ||
-          (p.sku && p.sku.toLowerCase().includes(q)) ||
-          p.tags.some((t) => t.toLowerCase().includes(q))
-      )
+      .filter((p) => {
+        const variants = getProductVariants(p);
+        return matchesProductSearch(p, q, {
+          includeTags: true,
+          extraText: variants.map((v) => v.label),
+          variantCodes: variants.map((v) => v.barcode),
+        });
+      })
       .slice(0, 6);
   }, [query, liveProducts]);
   const activeMenu = mainNav.find((item) => item.label === openMenu) ?? null;

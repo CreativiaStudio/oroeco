@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getAdminSessionFromRequest } from "@/lib/adminAuth";
 import { CATALOG_CACHE_TAG } from "@/lib/db";
 import { parseFatturaPaXml } from "@/lib/fatturaPaParser";
+import { normalizeCode } from "@/lib/search";
 import { getServiceSupabase } from "@/lib/supabase";
 import type { ProductCategory } from "@/types/product";
 
@@ -133,13 +134,30 @@ export async function POST(req: Request) {
     }
 
     const byCode = new Map<string, (typeof allDbProducts)[number]>();
+    const byNormalizedCode = new Map<string, (typeof allDbProducts)[number]>();
     for (const p of allDbProducts) {
-      if (p.sku) byCode.set(String(p.sku).trim().toUpperCase(), p);
-      if (p.barcode) byCode.set(String(p.barcode).trim().toUpperCase(), p);
+      if (p.sku) {
+        byCode.set(String(p.sku).trim().toUpperCase(), p);
+        const normSku = normalizeCode(p.sku);
+        if (normSku && !byNormalizedCode.has(normSku)) {
+          byNormalizedCode.set(normSku, p);
+        }
+      }
+      if (p.barcode) {
+        byCode.set(String(p.barcode).trim().toUpperCase(), p);
+        const normBarcode = normalizeCode(p.barcode);
+        if (normBarcode && !byNormalizedCode.has(normBarcode)) {
+          byNormalizedCode.set(normBarcode, p);
+        }
+      }
     }
 
     const stagedRows = parsed.lines.map((line) => {
-      const matched = byCode.get(line.sku.trim().toUpperCase());
+      const rawSkuKey = line.sku.trim().toUpperCase();
+      const normSkuKey = normalizeCode(line.sku);
+      const matched =
+        byCode.get(rawSkuKey) ??
+        (normSkuKey ? byNormalizedCode.get(normSkuKey) : undefined);
       const costWithVat = Number((line.unitPrice * (1 + line.vatRate / 100)).toFixed(2));
       const suggestedRetail =
         matched

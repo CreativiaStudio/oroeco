@@ -64,6 +64,7 @@ import { AdminAnalyticsSection } from "@/components/admin/AdminAnalyticsSection"
 import { AdminBillingConnectionSection } from "@/components/admin/AdminBillingConnectionSection";
 import { MediaLibrary } from "@/components/admin/MediaLibrary";
 import { getAllBrands, getAllProducts } from "@/lib/catalog";
+import { matchesProductSearch } from "@/lib/search";
 import { cn, formatPrice } from "@/lib/utils";
 import { getProductVariants, hasProductVariants } from "@/lib/variants";
 import { useInventoryStore } from "@/store/useInventoryStore";
@@ -684,19 +685,17 @@ export function AdminDashboard() {
       const priceComma = priceFixed.replace(".", ",");
       const priceRaw = String(product.price);
       const priceRawComma = priceRaw.replace(".", ",");
-      const haystack = [
-        product.name,
-        product.sku,
-        product.barcode,
-        product.brand,
-        priceFixed,
-        priceComma,
-        priceRaw,
-        priceRawComma,
-      ]
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(needle);
+      const variants = getProductVariants(product);
+      return matchesProductSearch(product, query, {
+        extraText: [
+          priceFixed,
+          priceComma,
+          priceRaw,
+          priceRawComma,
+          ...variants.map((v) => v.label),
+        ],
+        variantCodes: variants.map((v) => v.barcode),
+      });
     });
 
     if (priceSort === "price_asc") {

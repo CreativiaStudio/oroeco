@@ -3,7 +3,9 @@
 import { useMemo, useState } from "react";
 import { Filter, RotateCcw, Search, SlidersHorizontal, X } from "lucide-react";
 import { ProductCard } from "@/components/product/ProductCard";
+import { matchesProductSearch } from "@/lib/search";
 import { cn } from "@/lib/utils";
+import { getProductVariants } from "@/lib/variants";
 import type { Product } from "@/types/product";
 
 export interface ExplorerFilter {
@@ -363,22 +365,20 @@ export function CategoryExplorer({
     // 1. Primary filter (subcategory / brand)
     let filtered = baseProducts;
 
-    // 1b. Free-text search (name, brand, SKU, short description, metal/material, subcategory)
-    const query = searchQuery.trim().toLowerCase();
+    // 1b. Free-text search (name, brand, SKU, barcode, short description, metal/material, subcategory, variants)
+    const query = searchQuery.trim();
     if (query) {
       filtered = filtered.filter((p) => {
-        const haystack = [
-          p.name,
-          p.brand,
-          p.sku,
-          p.shortDescription ?? "",
-          p.attributes?.metal ?? "",
-          p.attributes?.material ?? "",
-          p.subcategoryLabel,
-        ]
-          .join(" ")
-          .toLowerCase();
-        return haystack.includes(query);
+        const variants = getProductVariants(p);
+        return matchesProductSearch(p, query, {
+          extraText: [
+            p.shortDescription ?? "",
+            p.attributes?.metal ?? "",
+            p.attributes?.material ?? "",
+            ...variants.map((v) => v.label),
+          ],
+          variantCodes: variants.map((v) => v.barcode),
+        });
       });
     }
 

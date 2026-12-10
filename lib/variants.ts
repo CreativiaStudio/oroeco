@@ -168,6 +168,13 @@ export function depleteVariantStock(
   };
 }
 
+function normalizeCodeValue(raw: unknown): string {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
 export interface BarcodeLookupMatch {
   product: Product;
   variant?: ProductVariant;
@@ -176,8 +183,8 @@ export interface BarcodeLookupMatch {
 
 /**
  * Ricerca POS per pistola barcode o SKU:
- * - Priorità 1: barcode dedicato sulla singola variante (match immediato 0-click).
- * - Priorità 2: barcode o SKU del prodotto padre:
+ * - Priorità 1: barcode dedicato sulla singola variante (match esatto, poi senza separatori).
+ * - Priorità 2: barcode o SKU del prodotto padre (match esatto, poi senza separatori):
  *   - >1 variante -> `needsVariantSelection: true` (apre modale scelta veloce in Cassa).
  *   - 1 variante  -> `variant: variants[0], needsVariantSelection: false`.
  *   - 0 varianti  -> `needsVariantSelection: false`.
@@ -188,8 +195,10 @@ export function findProductAndVariantByCode(
 ): BarcodeLookupMatch | null {
   const code = String(rawCode || "").trim().toLowerCase();
   if (!code) return null;
+  const normCode = normalizeCodeValue(code);
+  if (!normCode) return null;
 
-  // Priorità 1: barcode dedicato su singola variante
+  // Priorità 1a: match esatto barcode dedicato su singola variante
   for (const product of products) {
     const variants = getProductVariants(product);
     const matchedVariant = variants.find(
@@ -204,12 +213,39 @@ export function findProductAndVariantByCode(
     }
   }
 
-  // Priorità 2: barcode o SKU sul prodotto padre
-  const matchedProduct = products.find(
+  // Priorità 1b: match normalizzato (senza separatori) su singola variante
+  if (normCode) {
+    for (const product of products) {
+      const variants = getProductVariants(product);
+      const matchedVariant = variants.find(
+        (v) => v.barcode && normalizeCodeValue(v.barcode) === normCode,
+      );
+      if (matchedVariant) {
+        return {
+          product,
+          variant: matchedVariant,
+          needsVariantSelection: false,
+        };
+      }
+    }
+  }
+
+  // Priorità 2a: match esatto barcode o SKU sul prodotto padre
+  let matchedProduct = products.find(
     (p) =>
       String(p.barcode || "").trim().toLowerCase() === code ||
       String(p.sku || "").trim().toLowerCase() === code,
   );
+
+  // Priorità 2b: match normalizzato (senza separatori) su barcode o SKU padre
+  if (!matchedProduct && normCode) {
+    matchedProduct = products.find(
+      (p) =>
+        normalizeCodeValue(p.barcode) === normCode ||
+        normalizeCodeValue(p.sku) === normCode,
+    );
+  }
+
   if (!matchedProduct) return null;
 
   const variants = getProductVariants(matchedProduct);
