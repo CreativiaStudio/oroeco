@@ -33,7 +33,7 @@ import { AuraReceiptModal } from "@/components/admin/AuraReceiptModal";
 import { SdiInvoiceModal } from "@/components/admin/SdiInvoiceModal";
 import { SmartImage } from "@/components/ui/SmartImage";
 import { getAllProducts } from "@/lib/catalog";
-import { matchesProductSearch } from "@/lib/search";
+import { rankProductSearchMatches } from "@/lib/search";
 import { playPosBeep, useBarcodeScanner } from "@/lib/useBarcodeScanner";
 import { cn, formatPrice } from "@/lib/utils";
 import {
@@ -89,6 +89,7 @@ export function CassaTerminal() {
 
   // Ricerca manuale
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchVisibleLimit, setSearchVisibleLimit] = useState(30);
 
   // Sconti negoziati
   const [discountMode, setDiscountMode] = useState<DiscountMode>("percent");
@@ -565,18 +566,25 @@ export function CassaTerminal() {
     ],
   );
 
-  const searchResults = useMemo(() => {
+  useEffect(() => {
+    setSearchVisibleLimit(30);
+  }, [searchQuery]);
+
+  const allSearchResults = useMemo(() => {
     if (!searchQuery.trim()) return [];
-    return liveProducts
-      .filter((p) => {
-        const variants = getProductVariants(p);
-        return matchesProductSearch(p, searchQuery, {
-          extraText: variants.map((v) => v.label),
-          variantCodes: variants.map((v) => v.barcode),
-        });
-      })
-      .slice(0, 8);
+    return rankProductSearchMatches(liveProducts, searchQuery, (p) => {
+      const variants = getProductVariants(p);
+      return {
+        extraText: variants.map((v) => v.label),
+        variantCodes: variants.map((v) => v.barcode),
+      };
+    });
   }, [searchQuery, liveProducts]);
+
+  const searchResults = useMemo(
+    () => allSearchResults.slice(0, searchVisibleLimit),
+    [allSearchResults, searchVisibleLimit],
+  );
 
   const activeProfile = OPERATOR_PROFILES[operator];
 
@@ -808,56 +816,83 @@ export function CassaTerminal() {
             </div>
 
             {/* Risultati ricerca */}
-            {searchResults.length > 0 ? (
-              <ul className="mt-4 max-h-80 divide-y divide-line overflow-y-auto rounded-sm border border-line">
-                {searchResults.map((product) => {
-                  const stock = getAvailableStockForProduct(product);
-                  const variantCount = getProductVariants(product).length;
-                  return (
-                    <li key={product.id}>
-                      <button
-                        type="button"
-                        onClick={() => handleSelectCatalogProduct(product)}
-                        className="flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left transition-colors hover:bg-pearl"
-                      >
-                        <div className="min-w-0">
-                          <span className="block text-[0.62rem] font-bold uppercase tracking-[0.16em] text-gold">
-                            {product.brand} · {product.subcategoryLabel}
-                            {variantCount > 1 ? ` · ${variantCount} modelli` : ""}
-                          </span>
-                          <span className="block truncate font-serif text-base text-ink">
-                            {product.name}
-                          </span>
-                          <div className="flex items-center gap-2 font-mono text-[0.65rem] text-graphite-soft">
-                            <span>SKU: {product.sku}</span>
-                            <span>·</span>
-                            <span>EAN: {product.barcode}</span>
-                            <span>·</span>
-                            <span
-                              className={cn(
-                                "font-sans font-semibold",
-                                stock > 0 ? "text-green-700" : "text-red-600",
-                              )}
-                            >
-                              Giacenza: {stock} pz
+            {allSearchResults.length > 0 ? (
+              <>
+                <div className="mt-4 flex items-center justify-between text-[0.68rem] uppercase tracking-[0.14em] text-graphite-soft">
+                  <span>
+                    {allSearchResults.length > searchResults.length
+                      ? `Mostrando ${searchResults.length} di ${allSearchResults.length} articoli`
+                      : `${allSearchResults.length} articol${allSearchResults.length === 1 ? "o trovato" : "i trovati"}`}
+                  </span>
+                  {allSearchResults.length > searchResults.length ? (
+                    <button
+                      type="button"
+                      onClick={() => setSearchVisibleLimit(allSearchResults.length)}
+                      className="font-bold text-gold hover:text-ink"
+                    >
+                      Mostra tutti
+                    </button>
+                  ) : null}
+                </div>
+                <ul className="mt-2 max-h-96 divide-y divide-line overflow-y-auto rounded-sm border border-line">
+                  {searchResults.map((product) => {
+                    const stock = getAvailableStockForProduct(product);
+                    const variantCount = getProductVariants(product).length;
+                    return (
+                      <li key={product.id}>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectCatalogProduct(product)}
+                          className="flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left transition-colors hover:bg-pearl"
+                        >
+                          <div className="min-w-0">
+                            <span className="block text-[0.62rem] font-bold uppercase tracking-[0.16em] text-gold">
+                              {product.brand} · {product.subcategoryLabel}
+                              {variantCount > 1 ? ` · ${variantCount} modelli` : ""}
+                            </span>
+                            <span className="block truncate font-serif text-base text-ink">
+                              {product.name}
+                            </span>
+                            <div className="flex items-center gap-2 font-mono text-[0.65rem] text-graphite-soft">
+                              <span>SKU: {product.sku}</span>
+                              <span>·</span>
+                              <span>EAN: {product.barcode}</span>
+                              <span>·</span>
+                              <span
+                                className={cn(
+                                  "font-sans font-semibold",
+                                  stock > 0 ? "text-green-700" : "text-red-600",
+                                )}
+                              >
+                                Giacenza: {stock} pz
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="shrink-0 text-right">
+                            <span className="block text-sm font-bold text-ink">
+                              {formatPrice(product.price)}
+                            </span>
+                            <span className="mt-1 inline-flex items-center gap-1 text-[0.62rem] font-bold uppercase tracking-[0.12em] text-gold">
+                              <Plus className="h-3 w-3" strokeWidth={2.5} />
+                              {variantCount > 1 ? "Scegli" : "Aggiungi"}
                             </span>
                           </div>
-                        </div>
-
-                        <div className="shrink-0 text-right">
-                          <span className="block text-sm font-bold text-ink">
-                            {formatPrice(product.price)}
-                          </span>
-                          <span className="mt-1 inline-flex items-center gap-1 text-[0.62rem] font-bold uppercase tracking-[0.12em] text-gold">
-                            <Plus className="h-3 w-3" strokeWidth={2.5} />
-                            {variantCount > 1 ? "Scegli" : "Aggiungi"}
-                          </span>
-                        </div>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {allSearchResults.length > searchResults.length ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearchVisibleLimit(allSearchResults.length)}
+                    className="mt-2 w-full rounded-sm border border-gold/60 bg-pearl px-3 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-gold transition-colors hover:bg-gold hover:text-white"
+                  >
+                    Mostra tutti i {allSearchResults.length} articoli
+                  </button>
+                ) : null}
+              </>
             ) : searchQuery.trim() ? (
               <p className="mt-4 rounded-sm border border-line bg-pearl px-4 py-6 text-center text-sm text-graphite-soft">
                 Nessun prezioso trovato per «{searchQuery}».

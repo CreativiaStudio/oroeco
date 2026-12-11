@@ -5,6 +5,8 @@ import {
   matchesCodeSubstring,
   matchesProductSearch,
   normalizeCode,
+  rankProductSearchMatches,
+  scoreProductSearchMatch,
 } from "../../lib/search.ts";
 
 function makeProduct(overrides = {}) {
@@ -136,4 +138,100 @@ test("matchesProductSearch gestisce alfanumerici, varianti, codici nel nome, pre
     }),
     true,
   );
+});
+
+test("matchesProductSearch include la categoria e rankProductSearchMatches ordina per rilevanza senza tagliare oltre 6 risultati", () => {
+  const watch1693285 = makeProduct({
+    id: "watch-1693285",
+    sku: "1693285",
+    barcode: "1693285",
+    brand: "Stroili",
+    brandSlug: "stroili",
+    category: "orologi",
+    subcategory: "uomo",
+    subcategoryLabel: "Orologi Uomo",
+    name: "Stroili — Orologio Automatico Stroili Montreux Cassa Quadrata Acciaio Argentato 38 mm Cinturino Pelle Blu",
+    tags: ["stroili", "orologi", "uomo", "montreux"],
+  });
+
+  // Match diretto per categoria anche quando subcategoryLabel è generica
+  assert.equal(matchesProductSearch(watch1693285, "orologi"), true);
+  assert.equal(
+    matchesProductSearch(watch1693285, "montreux", { includeTags: true }),
+    true,
+  );
+  assert.equal(matchesProductSearch(watch1693285, "1693285"), true);
+
+  // Costruisce catalogo con 8 prodotti Stroili più recenti prima di 1693285
+  const recentRings = Array.from({ length: 8 }, (_, idx) =>
+    makeProduct({
+      id: `ring-${idx + 1}`,
+      sku: `170000${idx + 1}`,
+      barcode: `80500000000${idx + 1}`,
+      brand: "Stroili",
+      brandSlug: "stroili",
+      category: "gioielli",
+      subcategory: "anelli",
+      subcategoryLabel: "Anelli",
+      name: `Stroili — Anello Solitario ${idx + 1}`,
+      tags: ["stroili", "anelli"],
+    }),
+  );
+
+  const partialCodeMatch = makeProduct({
+    id: "partial-sku",
+    sku: "99-1693285-B",
+    barcode: "9916932850000",
+    brand: "Stroili",
+    category: "orologi",
+    subcategory: "uomo",
+    subcategoryLabel: "Orologi Uomo",
+    name: "Cinturino compatibile serie speciale",
+  });
+
+  const descriptionOnlyMatch = makeProduct({
+    id: "text-only",
+    sku: "OTHER-1",
+    barcode: "8000000000999",
+    brand: "Altro",
+    category: "orologi",
+    subcategory: "uomo",
+    subcategoryLabel: "Orologi Uomo",
+    name: "Accessorio per Montreux",
+    tags: ["1693285"],
+  });
+
+  const catalog = [
+    ...recentRings,
+    descriptionOnlyMatch,
+    partialCodeMatch,
+    watch1693285,
+  ];
+
+  // Ricerca per brand "Stroili": 1693285 oltre la 6ª posizione non viene perso
+  const stroiliRanked = rankProductSearchMatches(catalog, "Stroili", () => ({
+    includeTags: true,
+  }));
+  assert.equal(stroiliRanked.length, 10);
+  assert.equal(
+    stroiliRanked.some((p) => p.sku === "1693285"),
+    true,
+  );
+
+  // Ricerca per codice 1693285: match esatto (1000) > parziale (600) > solo tag (100)
+  const codeRanked = rankProductSearchMatches(catalog, "1693285", () => ({
+    includeTags: true,
+  }));
+  assert.equal(codeRanked[0].id, "watch-1693285");
+  assert.equal(codeRanked[1].id, "partial-sku");
+  assert.equal(codeRanked[2].id, "text-only");
+  assert.ok(
+    scoreProductSearchMatch(watch1693285, "1693285") >
+      scoreProductSearchMatch(partialCodeMatch, "1693285"),
+  );
+
+  // Ricerca combinata "Stroili Montreux"
+  const montreuxRanked = rankProductSearchMatches(catalog, "Stroili Montreux");
+  assert.equal(montreuxRanked.length, 1);
+  assert.equal(montreuxRanked[0].sku, "1693285");
 });

@@ -909,6 +909,7 @@ export function AdminDashboard() {
             sku: updated.sku,
             images: updated.images,
             attributes: updated.attributes,
+            tags: updated.tags,
             approvalStatus: updated.approvalStatus,
           },
         }),
@@ -917,8 +918,18 @@ export function AdminDashboard() {
       if (!res.ok || !data.success) {
         throw new Error(data.error || `HTTP ${res.status}`);
       }
+      const savedRow = data.product;
       const normalizedUpdated: Product = {
         ...updated,
+        ...(savedRow
+          ? {
+              subcategory: savedRow.subcategory ?? updated.subcategory,
+              subcategoryLabel:
+                savedRow.subcategory_label ?? updated.subcategoryLabel,
+              attributes: savedRow.attributes ?? updated.attributes,
+              tags: Array.isArray(savedRow.tags) ? savedRow.tags : updated.tags,
+            }
+          : {}),
         inStock: updated.stockQuantity > 0,
       };
       setDbProducts((prev) =>

@@ -20,7 +20,7 @@ import {
 } from "@/lib/brandLogos";
 import { isInStoreOnlyBrand } from "@/lib/brandPolicy";
 import { mainNav, type NavItem } from "@/lib/navigation";
-import { matchesProductSearch } from "@/lib/search";
+import { rankProductSearchMatches } from "@/lib/search";
 import { getProductVariants } from "@/lib/variants";
 import type { Product } from "@/types/product";
 import { cn, formatPrice } from "@/lib/utils";
@@ -162,6 +162,7 @@ export function Header() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [visibleLimit, setVisibleLimit] = useState(24);
   const [liveProducts, setLiveProducts] = useState<Product[] | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -222,21 +223,29 @@ export function Header() {
       .catch(() => setLiveProducts([]));
   }, [searchOpen, liveProducts]);
 
-  const results = useMemo(() => {
+  useEffect(() => {
+    setVisibleLimit(24);
+  }, [query, searchOpen]);
+
+  const allResults = useMemo(() => {
     if (!liveProducts) return [];
     const q = query.trim();
     if (!q) return liveProducts.filter((p) => p.isFeatured).slice(0, 6);
-    return liveProducts
-      .filter((p) => {
-        const variants = getProductVariants(p);
-        return matchesProductSearch(p, q, {
-          includeTags: true,
-          extraText: variants.map((v) => v.label),
-          variantCodes: variants.map((v) => v.barcode),
-        });
-      })
-      .slice(0, 6);
+    return rankProductSearchMatches(liveProducts, q, (p) => {
+      const variants = getProductVariants(p);
+      return {
+        includeTags: true,
+        extraText: variants.map((v) => v.label),
+        variantCodes: variants.map((v) => v.barcode),
+      };
+    });
   }, [query, liveProducts]);
+
+  const visibleResults = useMemo(() => {
+    const q = query.trim();
+    if (!q) return allResults;
+    return allResults.slice(0, visibleLimit);
+  }, [allResults, query, visibleLimit]);
   const activeMenu = mainNav.find((item) => item.label === openMenu) ?? null;
 
   const iconButton = cn(
@@ -387,7 +396,7 @@ export function Header() {
               </button>
             </div>
 
-            <div className="max-h-[50vh] overflow-y-auto">
+            <div className="max-h-[60vh] overflow-y-auto">
               {query.trim() === "" ? (
                 <div className="px-5 py-8 text-sm text-graphite-soft">
                   <p className="eyebrow mb-3">Ricerche rapide</p>
@@ -406,40 +415,81 @@ export function Header() {
                     )}
                   </div>
                 </div>
-              ) : results.length === 0 ? (
+              ) : liveProducts === null ? (
+                <p className="px-5 py-10 text-center text-sm text-graphite-soft">
+                  Ricerca nel catalogo in corso…
+                </p>
+              ) : allResults.length === 0 ? (
                 <p className="px-5 py-10 text-center text-sm text-graphite-soft">
                   Nessun risultato per «{query}».
                 </p>
               ) : (
-                <ul className="divide-y divide-line">
-                  {results.map((product) => (
-                    <li key={product.id}>
-                      <Link
-                        href={`/prodotto/${product.slug}`}
-                        onClick={() => setSearchOpen(false)}
-                        className="flex items-center gap-4 px-5 py-3.5 transition-colors hover:bg-pearl"
+                <>
+                  <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-pearl/95 px-5 py-2.5 text-[0.7rem] uppercase tracking-[0.14em] text-graphite-soft backdrop-blur-sm">
+                    <span>
+                      {allResults.length > visibleResults.length
+                        ? `Mostrando ${visibleResults.length} di ${allResults.length} risultati`
+                        : `${allResults.length} risultat${allResults.length === 1 ? "o" : "i"}`}
+                    </span>
+                    {allResults.length > visibleResults.length ? (
+                      <button
+                        type="button"
+                        onClick={() => setVisibleLimit(allResults.length)}
+                        className="font-semibold text-gold transition-colors hover:text-ink"
                       >
-                        <SmartImage
-                          src={product.images[0]}
-                          alt={product.name}
-                          className="h-14 w-14 shrink-0 rounded-sm border border-line"
-                          sizes="56px"
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-[0.7rem] uppercase tracking-[0.18em] text-gold">
-                            {product.brand}
+                        Mostra tutti
+                      </button>
+                    ) : null}
+                  </div>
+                  <ul className="divide-y divide-line">
+                    {visibleResults.map((product) => (
+                      <li key={product.id}>
+                        <Link
+                          href={`/prodotto/${product.slug}`}
+                          onClick={() => setSearchOpen(false)}
+                          className="flex items-center gap-4 px-5 py-3.5 transition-colors hover:bg-pearl"
+                        >
+                          <SmartImage
+                            src={product.images[0]}
+                            alt={product.name}
+                            className="h-14 w-14 shrink-0 rounded-sm border border-line"
+                            sizes="56px"
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[0.68rem] uppercase tracking-[0.16em] text-gold">
+                              {product.brand}
+                              {product.subcategoryLabel
+                                ? ` · ${product.subcategoryLabel}`
+                                : ""}
+                              {product.sku ? (
+                                <span className="ml-1.5 font-mono text-[0.65rem] text-graphite-soft">
+                                  · Cod. {product.sku}
+                                </span>
+                              ) : null}
+                            </span>
+                            <span className="block truncate font-serif text-base text-ink">
+                              {product.name}
+                            </span>
                           </span>
-                          <span className="block truncate font-serif text-base text-ink">
-                            {product.name}
+                          <span className="shrink-0 text-sm font-medium text-ink">
+                            {formatPrice(product.price)}
                           </span>
-                        </span>
-                        <span className="shrink-0 text-sm font-medium text-ink">
-                          {formatPrice(product.price)}
-                        </span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                  {allResults.length > visibleResults.length ? (
+                    <div className="border-t border-line bg-pearl/60 px-5 py-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleLimit(allResults.length)}
+                        className="inline-flex items-center justify-center rounded-sm border border-gold px-4 py-2 text-xs font-semibold uppercase tracking-[0.16em] text-gold transition-colors hover:bg-gold hover:text-white"
+                      >
+                        Mostra tutti i {allResults.length} risultati
+                      </button>
+                    </div>
+                  ) : null}
+                </>
               )}
             </div>
           </div>

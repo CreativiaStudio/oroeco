@@ -78,6 +78,7 @@ export function matchesProductSearch(
     product.brand,
     product.sku,
     product.barcode,
+    product.category ?? "",
     product.subcategoryLabel ?? "",
     ...(options?.extraText ?? []),
     ...(options?.includeTags && Array.isArray(product.tags) ? product.tags : []),
@@ -126,4 +127,83 @@ export function matchesProductSearch(
   }
 
   return false;
+}
+
+export type SearchableProduct = Pick<Product, "name" | "brand" | "sku" | "barcode"> &
+  Partial<
+    Pick<
+      Product,
+      "subcategoryLabel" | "category" | "shortDescription" | "tags" | "attributes"
+    >
+  >;
+
+/**
+ * Calcola uno score deterministico di rilevanza per un prodotto già candidato (0 = nessun match).
+ * Priorità: codice esatto (1000) > codice parziale (600) > nome (400-450) > brand esatto (250) > brand/sottocategoria (180) > altro (100).
+ */
+export function scoreProductSearchMatch(
+  product: SearchableProduct,
+  query: string,
+  options?: ProductSearchOptions,
+): number {
+  const needle = String(query ?? "").trim().toLowerCase();
+  if (!needle) return 0;
+  if (!matchesProductSearch(product, query, options)) return 0;
+
+  const codes = [
+    product.sku,
+    product.barcode,
+    ...(options?.variantCodes ?? []),
+  ];
+  if (codes.some((c) => matchesCodeExact(c, query))) {
+    return 1000;
+  }
+  if (codes.some((c) => matchesCodeSubstring(c, query))) {
+    return 600;
+  }
+
+  const nameLower = String(product.name ?? "").trim().toLowerCase();
+  if (nameLower.includes(needle)) {
+    return nameLower.startsWith(needle) ? 450 : 400;
+  }
+
+  const brandLower = String(product.brand ?? "").trim().toLowerCase();
+  if (brandLower === needle) {
+    return 250;
+  }
+
+  const subLower = String(product.subcategoryLabel ?? "").trim().toLowerCase();
+  if (brandLower.includes(needle) || subLower.includes(needle)) {
+    return 180;
+  }
+
+  return 100;
+}
+
+/**
+ * Filtra e ordina i prodotti per rilevanza mantenendo l'ordine originale a parità di punteggio.
+ */
+export function rankProductSearchMatches<T extends SearchableProduct>(
+  products: T[],
+  query: string,
+  getOptions?: (product: T) => ProductSearchOptions | undefined,
+): T[] {
+  const needle = String(query ?? "").trim();
+  if (!needle) return [...products];
+
+  const scored: Array<{ product: T; score: number; index: number }> = [];
+  for (let index = 0; index < products.length; index += 1) {
+    const product = products[index];
+    const score = scoreProductSearchMatch(
+      product,
+      query,
+      getOptions ? getOptions(product) : undefined,
+    );
+    if (score > 0) {
+      scored.push({ product, score, index });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score || a.index - b.index);
+  return scored.map((entry) => entry.product);
 }

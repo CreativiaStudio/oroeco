@@ -35,6 +35,11 @@ import { MediaLibrary } from "@/components/admin/MediaLibrary";
 import { cn, formatPrice } from "@/lib/utils";
 import { removeGalleryImageAt, sanitizeProductImages } from "@/lib/media";
 import {
+  getSubcategoryOptions,
+  resolveCanonicalSubcategory,
+  syncWatchGenderMetadata,
+} from "@/lib/subcategories";
+import {
   getProductVariants,
   normalizeAttributesWithVariants,
   sumVariantStock,
@@ -71,6 +76,7 @@ export function ProductInspectorModal({
   // Local form state cloned from product
   const [name, setName] = useState("");
   const [category, setCategory] = useState<ProductCategory>("gioielli");
+  const [subcategory, setSubcategory] = useState("");
   const [subcategoryLabel, setSubcategoryLabel] = useState("");
   const [supplierCost, setSupplierCost] = useState<number>(0);
   const [markupMultiplier, setMarkupMultiplier] = useState<number>(2.2);
@@ -102,8 +108,17 @@ export function ProductInspectorModal({
   useEffect(() => {
     if (product) {
       setName(product.name || "");
-      setCategory(product.category || "gioielli");
-      setSubcategoryLabel(product.subcategoryLabel || "");
+      const initialCategory = product.category || "gioielli";
+      const resolvedSub = resolveCanonicalSubcategory(
+        initialCategory,
+        product.subcategoryLabel || product.subcategory,
+        product.subcategory,
+      );
+      setCategory(initialCategory);
+      setSubcategory(resolvedSub.subcategory);
+      setSubcategoryLabel(
+        resolvedSub.subcategoryLabel || product.subcategoryLabel || "",
+      );
       setSupplierCost(product.supplierCost || 0);
       setMarkupMultiplier(product.markupMultiplier || 2.2);
       setPrice(product.price || 0);
@@ -257,24 +272,24 @@ export function ProductInspectorModal({
     const effectiveStock =
       normalized.totalStock !== null ? normalized.totalStock : stockQuantity;
 
-    const trimmedSubLabel = subcategoryLabel.trim();
-    const prevSubLabel = (product.subcategoryLabel || "").trim();
-    const computedSubcategory =
-      trimmedSubLabel && trimmedSubLabel !== prevSubLabel
-        ? trimmedSubLabel
-            .normalize("NFD")
-            .replace(/[\u0300-\u036f]/g, "")
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, "-")
-            .replace(/^-+|-+$/g, "") || product.subcategory
-        : product.subcategory;
+    const resolvedSub = resolveCanonicalSubcategory(
+      category,
+      subcategory || subcategoryLabel,
+      subcategory || product.subcategory,
+    );
+    const syncedWatch = syncWatchGenderMetadata(
+      category,
+      resolvedSub.subcategory,
+      normalized.attributes,
+      product.tags,
+    );
 
     return {
       ...product,
       name: name.trim(),
       category,
-      subcategory: computedSubcategory,
-      subcategoryLabel: trimmedSubLabel,
+      subcategory: resolvedSub.subcategory,
+      subcategoryLabel: resolvedSub.subcategoryLabel,
       price,
       supplierCost,
       markupMultiplier,
@@ -285,7 +300,8 @@ export function ProductInspectorModal({
       sku: sku.trim(),
       barcode: barcode.trim(),
       images: sanitizeProductImages(galleryImages),
-      attributes: normalized.attributes,
+      attributes: syncedWatch.attributes,
+      tags: syncedWatch.tags,
       approvalStatus: statusOverride || product.approvalStatus || "pending_approval",
     };
   };
@@ -721,7 +737,18 @@ export function ProductInspectorModal({
                     </label>
                     <select
                       value={category}
-                      onChange={(e) => setCategory(e.target.value as ProductCategory)}
+                      onChange={(e) => {
+                        const nextCategory = e.target.value as ProductCategory;
+                        setCategory(nextCategory);
+                        const nextOptions = getSubcategoryOptions(nextCategory);
+                        if (nextOptions.length > 0) {
+                          setSubcategory(nextOptions[0].slug);
+                          setSubcategoryLabel(nextOptions[0].label);
+                        } else {
+                          setSubcategory("");
+                          setSubcategoryLabel("");
+                        }
+                      }}
                       className="mt-1 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 py-1.5 text-xs text-ink outline-none focus:border-[#C5A059]"
                     >
                       {CATEGORY_OPTIONS.map((c) => (
@@ -736,13 +763,39 @@ export function ProductInspectorModal({
                     <label className="block text-[0.68rem] font-bold uppercase tracking-wider text-graphite-soft">
                       Sottocategoria / Tipologia
                     </label>
-                    <input
-                      type="text"
-                      value={subcategoryLabel}
-                      onChange={(e) => setSubcategoryLabel(e.target.value)}
-                      placeholder="es. Anelli Solitari, Cronografi..."
-                      className="mt-1 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 py-1.5 text-xs text-ink outline-none focus:border-[#C5A059]"
-                    />
+                    {(() => {
+                      const subOptions = getSubcategoryOptions(category);
+                      const hasCurrentOption = subOptions.some(
+                        (opt) => opt.slug === subcategory,
+                      );
+                      return (
+                        <select
+                          value={subcategory}
+                          onChange={(e) => {
+                            const nextSub = e.target.value;
+                            const resolved = resolveCanonicalSubcategory(
+                              category,
+                              nextSub,
+                              nextSub,
+                            );
+                            setSubcategory(resolved.subcategory);
+                            setSubcategoryLabel(resolved.subcategoryLabel);
+                          }}
+                          className="mt-1 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 py-1.5 text-xs text-ink outline-none focus:border-[#C5A059]"
+                        >
+                          {subOptions.map((opt) => (
+                            <option key={opt.slug} value={opt.slug}>
+                              {opt.label}
+                            </option>
+                          ))}
+                          {subcategory && !hasCurrentOption ? (
+                            <option value={subcategory}>
+                              {subcategoryLabel || subcategory}
+                            </option>
+                          ) : null}
+                        </select>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>

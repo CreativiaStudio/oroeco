@@ -3,11 +3,15 @@ import { unstable_cache } from "next/cache";
 import { getCachedServiceSupabase, getServiceSupabase } from "@/lib/supabase";
 import { sanitizeProductImages } from "@/lib/media";
 import {
+  resolveCanonicalSubcategory,
+  syncWatchGenderMetadata,
+} from "@/lib/subcategories";
+import {
   depleteVariantStock,
   normalizeAttributesWithVariants,
   sumVariantStock,
 } from "@/lib/variants";
-import type { Product, Brand } from "@/types/product";
+import type { Product, ProductCategory, Brand } from "@/types/product";
 import type { InventoryMovementType, InventoryTransaction } from "@/types/cassa";
 
 export const CATALOG_CACHE_TAG = "catalog";
@@ -719,7 +723,7 @@ export async function updateProductDetails(
     shortDescription?: string;
     price?: number;
     compareAtPrice?: number;
-    category?: any;
+    category?: ProductCategory;
     subcategory?: string;
     subcategoryLabel?: string;
     stockQuantity?: number;
@@ -729,6 +733,7 @@ export async function updateProductDetails(
     barcode?: string;
     sku?: string;
     attributes?: Record<string, any>;
+    tags?: string[];
     images?: string[];
   },
   operator = "Renato",
@@ -739,12 +744,26 @@ export async function updateProductDetails(
     barcode: string | null;
     name: string | null;
     stock_quantity: number | null;
+    category: string | null;
+    subcategory: string | null;
+    subcategory_label: string | null;
+    attributes: Record<string, any> | null;
+    tags: string[] | null;
   } | null = null;
 
-  if (updates.stockQuantity !== undefined || updates.attributes !== undefined) {
+  if (
+    updates.stockQuantity !== undefined ||
+    updates.attributes !== undefined ||
+    updates.category !== undefined ||
+    updates.subcategory !== undefined ||
+    updates.subcategoryLabel !== undefined ||
+    updates.tags !== undefined
+  ) {
     const { data: current } = await serviceClient
       .from("oroeco_products")
-      .select("sku, barcode, name, stock_quantity")
+      .select(
+        "sku, barcode, name, stock_quantity, category, subcategory, subcategory_label, attributes, tags",
+      )
       .eq("id", id)
       .maybeSingle();
     if (current) prevRow = current;
@@ -758,10 +777,6 @@ export async function updateProductDetails(
   if (updates.compareAtPrice !== undefined)
     payload.compare_at_price = updates.compareAtPrice;
   if (updates.category !== undefined) payload.category = updates.category;
-  if (updates.subcategory !== undefined)
-    payload.subcategory = updates.subcategory;
-  if (updates.subcategoryLabel !== undefined)
-    payload.subcategory_label = updates.subcategoryLabel;
   if (updates.stockQuantity !== undefined) {
     const normalizedQty = Math.max(0, Math.floor(Number(updates.stockQuantity) || 0));
     payload.stock_quantity = normalizedQty;
@@ -784,6 +799,43 @@ export async function updateProductDetails(
       payload.in_stock = normalized.totalStock > 0;
     }
   }
+  if (updates.tags !== undefined) {
+    payload.tags = updates.tags;
+  }
+
+  if (
+    updates.category !== undefined ||
+    updates.subcategory !== undefined ||
+    updates.subcategoryLabel !== undefined
+  ) {
+    const effectiveCategory = (updates.category ??
+      prevRow?.category ??
+      "gioielli") as ProductCategory;
+    const resolved = resolveCanonicalSubcategory(
+      effectiveCategory,
+      updates.subcategory ?? updates.subcategoryLabel ?? prevRow?.subcategory,
+      prevRow?.subcategory,
+    );
+    payload.subcategory = resolved.subcategory;
+    payload.subcategory_label = resolved.subcategoryLabel;
+
+    if (
+      effectiveCategory === "orologi" &&
+      (resolved.subcategory === "uomo" || resolved.subcategory === "donna")
+    ) {
+      const baseAttributes = payload.attributes ?? prevRow?.attributes ?? {};
+      const baseTags = payload.tags ?? prevRow?.tags ?? [];
+      const synced = syncWatchGenderMetadata(
+        effectiveCategory,
+        resolved.subcategory,
+        baseAttributes,
+        baseTags,
+      );
+      payload.attributes = synced.attributes;
+      payload.tags = synced.tags;
+    }
+  }
+
   if (updates.images !== undefined) payload.images = sanitizeProductImages(updates.images);
 
   const { data, error } = await serviceClient
