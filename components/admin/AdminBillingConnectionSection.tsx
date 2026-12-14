@@ -62,14 +62,15 @@ interface ScanHistoryEntry {
 }
 
 const SDI_CHANNEL_OPTIONS = [
+  "Fattura Elettronica API (fattura-elettronica-api.it)",
   "Aruba PEC / Fatturazione Elettronica",
   "Fatture in Cloud API",
   "Direct WebService SDI",
 ];
 
 const DEFAULT_SDI_CONFIG: SdiChannelConfig = {
-  channel: "Aruba PEC / Fatturazione Elettronica",
-  passiveHubCode: "",
+  channel: "Fattura Elettronica API (fattura-elettronica-api.it)",
+  passiveHubCode: "5NYCUR5",
   webhookEndpoint: "/api/sdi/webhook",
   apiToken: "",
   sectionalCounter: "FATT-2026",
@@ -220,6 +221,18 @@ export function AdminBillingConnectionSection({
   const [sdiPayload, setSdiPayload] = useState<SdiInvoicePayload | null>(null);
   const [sdiSaveState, setSdiSaveState] = useState<"idle" | "saved" | "error">("idle");
   const [sdiCopied, setSdiCopied] = useState(false);
+  const [sdiServerSummary, setSdiServerSummary] = useState<{
+    mode: "test" | "prod";
+    codiceDestinatario: string;
+    configured: boolean;
+    webhookConfigured: boolean;
+    endpoint: string;
+  } | null>(null);
+  const [sdiLiveTest, setSdiLiveTest] = useState<{
+    status: RequestStatus;
+    message: string;
+    mode?: "test" | "prod";
+  }>({ status: "idle", message: "" });
   const sdiTimerRef = useRef<number | null>(null);
   const sdiFeedbackTimerRef = useRef<number | null>(null);
 
@@ -247,11 +260,36 @@ export function AdminBillingConnectionSection({
       const stored = window.localStorage.getItem(SDI_STORAGE_KEY);
       if (stored) {
         const parsed = JSON.parse(stored) as Partial<SdiChannelConfig>;
-        setSdiConfig((current) => ({ ...current, ...parsed }));
+        setSdiConfig((current) => ({
+          ...current,
+          ...parsed,
+          passiveHubCode: parsed.passiveHubCode?.trim() || current.passiveHubCode,
+        }));
       }
     } catch {
       // Configurazione locale illeggibile: si mantengono i valori predefiniti.
     }
+
+    let cancelled = false;
+    fetch("/api/sdi/status", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.config) return;
+        setSdiServerSummary(data.config);
+        if (data.config.codiceDestinatario) {
+          setSdiConfig((current) => ({
+            ...current,
+            passiveHubCode: current.passiveHubCode || data.config.codiceDestinatario,
+          }));
+        }
+      })
+      .catch(() => {
+        /* Stato server SDI non disponibile */
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -313,6 +351,37 @@ export function AdminBillingConnectionSection({
       setSdiPayload(payload);
       setSdiStatus("success");
     }, 850);
+  };
+
+  const testLiveSdiConnection = async () => {
+    setSdiLiveTest({ status: "testing", message: "" });
+    try {
+      const res = await fetch("/api/sdi/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "test_auth" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        setSdiLiveTest({
+          status: "error",
+          mode: data?.mode,
+          message: data?.error || "Autenticazione server SDI non riuscita.",
+        });
+        return;
+      }
+      const modeLabel = data.mode === "prod" ? "PRODUZIONE" : "TEST / SANDBOX";
+      setSdiLiveTest({
+        status: "success",
+        mode: data.mode,
+        message: `Connessione ${modeLabel} attiva · Token API valido${data.tokenExpires ? ` fino a ${data.tokenExpires}` : ""}`,
+      });
+    } catch {
+      setSdiLiveTest({
+        status: "error",
+        message: "Errore di rete durante il collaudo server SDI.",
+      });
+    }
   };
 
   const copySdiXml = async () => {
@@ -474,11 +543,36 @@ export function AdminBillingConnectionSection({
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DEDEDE] bg-[#F7F3EC] px-3 py-1 text-[0.62rem] font-semibold uppercase tracking-[0.14em] text-[#4E423E]">
             <Landmark className="h-3.5 w-3.5 text-[#9A7D43]" />
-            Canale passivo
+            {sdiServerSummary?.configured
+              ? `${sdiServerSummary.mode === "prod" ? "Produzione" : "Sandbox Test"} · SDI ${sdiServerSummary.codiceDestinatario}`
+              : "Canale passivo"}
           </span>
         </div>
 
         <div className="space-y-5 p-5">
+          {sdiServerSummary && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[#DEDEDE] bg-[#FAF8F4] px-4 py-3 text-xs text-[#4E423E]">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-semibold text-[#020202]">
+                  Stato Server SDI:{" "}
+                  {sdiServerSummary.configured
+                    ? sdiServerSummary.mode === "prod"
+                      ? "PRODUZIONE ATTIVA"
+                      : "SANDBOX TEST ATTIVA"
+                    : "NON CONFIGURATO"}
+                </span>
+                <span className="font-mono">
+                  Cod. SDI: <strong>{sdiServerSummary.codiceDestinatario}</strong>
+                </span>
+                <span>
+                  Webhook v2: <strong>{sdiServerSummary.webhookConfigured ? "Configurato" : "Assente"}</strong>
+                </span>
+              </div>
+              <span className="font-mono text-[0.66rem] text-[#4E423E]">
+                {sdiServerSummary.endpoint}
+              </span>
+            </div>
+          )}
           {/* Dati cedente ufficiali, non modificabili */}
           <div className="rounded-sm border border-[#DEDEDE] bg-[#F7F3EC] p-4">
             <div className="mb-3 flex items-center gap-2">
@@ -672,6 +766,21 @@ export function AdminBillingConnectionSection({
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
+              onClick={testLiveSdiConnection}
+              disabled={sdiLiveTest.status === "testing"}
+              className="inline-flex items-center justify-center gap-2 rounded-sm bg-[#012236] px-5 py-2.5 text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-[#C5A059] transition hover:bg-[#023351] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {sdiLiveTest.status === "testing" ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ShieldCheck className="h-4 w-4" />
+              )}
+              {sdiLiveTest.status === "testing"
+                ? "Collaudo Live SDI…"
+                : "Collauda Connessione Live SDI"}
+            </button>
+            <button
+              type="button"
               onClick={testSdiConnection}
               disabled={sdiStatus === "testing"}
               className="inline-flex items-center justify-center gap-2 rounded-sm bg-[#020202] px-5 py-2.5 text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-white transition hover:bg-[#9A7D43] disabled:cursor-not-allowed disabled:opacity-60"
@@ -686,9 +795,23 @@ export function AdminBillingConnectionSection({
                 : "Verifica Parametri SDI & Anteprima XML FPR12"}
             </button>
             <span className="text-[0.66rem] text-[#4E423E]">
-              Validazione locale del formato parametri prima del collegamento all&apos;intermediario.
+              Collaudo reale sul server verso Fattura Elettronica API + anteprima tracciato FPR12.
             </span>
           </div>
+
+          {sdiLiveTest.status === "success" && (
+            <div className="flex items-center gap-2 rounded-sm border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{sdiLiveTest.message}</span>
+            </div>
+          )}
+
+          {sdiLiveTest.status === "error" && (
+            <div className="flex items-center gap-2 rounded-sm border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-800">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>{sdiLiveTest.message}</span>
+            </div>
+          )}
 
           {/* Avvisi non bloccanti */}
           {sdiStatus === "success" && sdiWarnings.length > 0 && (

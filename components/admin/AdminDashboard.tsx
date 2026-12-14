@@ -1027,16 +1027,33 @@ export function AdminDashboard() {
 
   const [passiveInvoices, setPassiveInvoices] = useState<RealPassiveInvoice[]>([]);
   const [activeInvoices, setActiveInvoices] = useState<RealActiveInvoice[]>([]);
+  const [sdiConnection, setSdiConnection] = useState<{
+    configured: boolean;
+    mode: "test" | "prod";
+    codiceDestinatario: string;
+  } | null>(null);
   const [orders, setOrders] = useState<RealOrder[]>([]);
   const [orderNotice, setOrderNotice] = useState<string | null>(null);
   const [orderFilter, setOrderFilter] = useState<"Tutti" | OrderStatus>("Tutti");
 
   const loadOpsData = async () => {
     try {
-      const [invRes, crmRes] = await Promise.all([
+      const [invRes, crmRes, sdiRes] = await Promise.all([
         fetch("/api/admin/invoices", { cache: "no-store" }),
         fetch("/api/admin/crm", { cache: "no-store" }),
+        fetch("/api/sdi/status", { cache: "no-store" }),
       ]);
+
+      if (sdiRes.ok) {
+        const sdiData = await sdiRes.json().catch(() => ({}));
+        if (sdiData?.config) {
+          setSdiConnection({
+            configured: Boolean(sdiData.config.configured),
+            mode: sdiData.config.mode === "prod" ? "prod" : "test",
+            codiceDestinatario: String(sdiData.config.codiceDestinatario || "5NYCUR5"),
+          });
+        }
+      }
 
       if (invRes.ok) {
         const invData = await invRes.json().catch(() => ({}));
@@ -1502,10 +1519,22 @@ export function AdminDashboard() {
                             <p className="text-sm font-semibold text-ink">
                               SDI · Agenzia delle Entrate
                             </p>
-                            <LiveDot tone="offline" />
+                            <LiveDot
+                              tone={
+                                sdiConnection?.configured
+                                  ? sdiConnection.mode === "prod"
+                                    ? "green"
+                                    : "amber"
+                                  : "offline"
+                              }
+                            />
                           </div>
                           <p className="text-xs text-graphite-soft">
-                            Da collegare · Parametri intermediario nella sezione Connessioni
+                            {sdiConnection?.configured
+                              ? sdiConnection.mode === "prod"
+                                ? `Connesso Live · Codice SDI ${sdiConnection.codiceDestinatario}`
+                                : `Sandbox attiva · Codice SDI ${sdiConnection.codiceDestinatario} (attesa ricarica R1000)`
+                              : "Da collegare · Parametri intermediario nella sezione Connessioni"}
                           </p>
                         </div>
                       </li>

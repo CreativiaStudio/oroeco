@@ -516,15 +516,17 @@ registerSuite("Tier 3 — Pairwise Cross-Feature Interactions", async () => {
 
     const xml = payload.xmlFatturaPA;
     expect(xml).toContain('versione="FPR12"');
+    const expectedNetTotal = ticket.taxBreakdown.taxableBase.toFixed(2);
+    const expectedNetUnit = (ticket.taxBreakdown.taxableBase / 2).toFixed(4);
     expect(xml).toContain("<DettaglioLinee>");
-    expect(xml).toContain("<PrezzoUnitario>449.00</PrezzoUnitario>");
-    expect(xml).toContain("<PrezzoTotale>898.00</PrezzoTotale>");
+    expect(xml).toContain(`<PrezzoUnitario>${expectedNetUnit}</PrezzoUnitario>`);
+    expect(xml).toContain(`<PrezzoTotale>${expectedNetTotal}</PrezzoTotale>`);
     expect(xml).toContain("<AliquotaIVA>22.00</AliquotaIVA>");
     expect(xml).toContain(
       `<ImponibileImporto>${ticket.taxBreakdown.taxableBase.toFixed(2)}</ImponibileImporto>`,
     );
     expect(xml).toContain(`<Imposta>${ticket.taxBreakdown.vatAmount.toFixed(2)}</Imposta>`);
-    expect(xml).toContain("<IdCodice>02847580651</IdCodice>");
+    expect(xml).toContain("<IdCodice>02187110651</IdCodice>");
     expect(xml).toContain("<IdCodice>01234567890</IdCodice>");
     expect(xml).toContain("<CodiceDestinatario>M5UXCR1</CodiceDestinatario>");
 

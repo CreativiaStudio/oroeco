@@ -561,7 +561,7 @@ registerSuite("Tier 4 — S2: High-Ticket Corporate SDI Invoice (Carmela)", asyn
     const ticket = corporateTicket();
     const payload = sdiProtocol.generateSdiPayload(customer, ticket, "Carmela");
 
-    expect(sdiProtocol.OROECO_CEDENTE.partitaIva).toBe("02847580651");
+    expect(sdiProtocol.OROECO_CEDENTE.partitaIva).toBe("02187110651");
     expect(payload.invoiceNumber).toMatch(/^FATT-\d{8}-\d{3}$/);
     expect(payload.totaleDocumento).toBe(998);
     expect(payload.imponibileTotale).toBe(818.03);
@@ -575,18 +575,18 @@ registerSuite("Tier 4 — S2: High-Ticket Corporate SDI Invoice (Carmela)", asyn
     expect(xml).toContain('versione="FPR12"');
     expect(xml).toContain("<FormatoTrasmissione>FPR12</FormatoTrasmissione>");
     // Cedente ORO&CO
-    expect(xml).toContain("<IdCodice>02847580651</IdCodice>");
-    expect(xml).toContain("GIOIELLERIA ORO & CO - DI CALABRESE SPERANZA");
+    expect(xml).toContain("<IdCodice>02187110651</IdCodice>");
+    expect(xml).toContain("GIOIELLERIA ORO &amp; CO - DI CALABRESE SPERANZA");
     // Cessionario Pastificio De Matteis
     expect(xml).toContain("Pastificio De Matteis S.r.l.");
     expect(xml).toContain("<IdCodice>01234567890</IdCodice>");
     expect(xml).toContain("<CodiceDestinatario>M5UXCR1</CodiceDestinatario>");
     expect(xml).toContain("<PECDestinatario>amministrazione@pec.dematteis.it</PECDestinatario>");
     expect(xml).toContain("<Comune>Pagani</Comune>");
-    // Line item: quantity 2, unit 499, total 998
+    // Line item: quantity 2, net unit 409.0150, net total 818.03 (matches ImponibileImporto)
     expect(xml).toContain("<Quantita>2.00</Quantita>");
-    expect(xml).toContain("<PrezzoUnitario>499.00</PrezzoUnitario>");
-    expect(xml).toContain("<PrezzoTotale>998.00</PrezzoTotale>");
+    expect(xml).toContain("<PrezzoUnitario>409.0150</PrezzoUnitario>");
+    expect(xml).toContain("<PrezzoTotale>818.03</PrezzoTotale>");
     // DatiRiepilogo IVA 22%
     expect(xml).toContain("<AliquotaIVA>22.00</AliquotaIVA>");
     expect(xml).toContain("<ImponibileImporto>818.03</ImponibileImporto>");

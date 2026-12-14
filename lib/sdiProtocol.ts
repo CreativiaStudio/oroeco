@@ -17,8 +17,8 @@ import type {
 /** Dati societari cedente/prestatore ORO&CO San Marzano sul Sarno */
 export const OROECO_CEDENTE = {
   denominazione: "GIOIELLERIA ORO & CO - DI CALABRESE SPERANZA",
-  partitaIva: "02847580651",
-  codiceFiscale: "02847580651",
+  partitaIva: "02187110651",
+  codiceFiscale: "CLBSRN65C43F912T",
   regimeFiscale: "RF01", // Ordinario
   indirizzo: "Via Filippo Turati, 30",
   cap: "84010",
@@ -115,6 +115,16 @@ export function validateSdiCustomer(customer: SdiCustomerData): {
   };
 }
 
+/** Escapa caratteri speciali XML secondo lo standard FatturaPA. */
+export function escapeXml(value: string): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
 /**
  * Genera il tracciato XML conforme allo standard ministeriale FatturaPA v1.2 (FPR12).
  */
@@ -128,23 +138,52 @@ export function buildFatturaPaXml(
   const sdiCode =
     customer.codiceDestinatario.trim() || (customer.customerType === "b2c" ? "0000000" : "0000000");
 
+  // Scorporo IVA 22% per riga affinché SUM(DettaglioLinee.PrezzoTotale) === DatiRiepilogo.ImponibileImporto
+  const targetNetCents = Math.max(0, Math.round(ticket.taxBreakdown.taxableBase * 100));
+  const totalGross = ticket.items.reduce((sum, it) => sum + Math.max(0, it.lineTotal), 0);
+  let allocatedNetCents = 0;
+
   let lineeXml = "";
   ticket.items.forEach((item, index) => {
     const numLinea = index + 1;
-    const desc = item.product.name.replace(/[<>&'"]/g, "");
-    const pu = item.unitPrice.toFixed(2);
-    const pt = item.lineTotal.toFixed(2);
+    const desc = escapeXml(item.product.name.trim() || `Articolo ${numLinea}`);
+    const qty = Math.max(1, Math.round(item.quantity));
+
+    let lineNetCents = 0;
+    if (targetNetCents > 0) {
+      if (index === ticket.items.length - 1) {
+        lineNetCents = Math.max(0, targetNetCents - allocatedNetCents);
+      } else if (totalGross > 0) {
+        lineNetCents = Math.round((Math.max(0, item.lineTotal) / totalGross) * targetNetCents);
+        allocatedNetCents += lineNetCents;
+      }
+    }
+
+    const netTotal = lineNetCents / 100;
+    const rawUnitNet = netTotal / qty;
+    const roundedUnitNet2 = Number(rawUnitNet.toFixed(2));
+    const pu =
+      Math.round(roundedUnitNet2 * qty * 100) === lineNetCents
+        ? roundedUnitNet2.toFixed(2)
+        : rawUnitNet.toFixed(4);
+    const pt = netTotal.toFixed(2);
 
     lineeXml += `
       <DettaglioLinee>
         <NumeroLinea>${numLinea}</NumeroLinea>
         <Descrizione>${desc}</Descrizione>
-        <Quantita>${item.quantity}.00</Quantita>
+        <Quantita>${qty}.00</Quantita>
         <PrezzoUnitario>${pu}</PrezzoUnitario>
         <PrezzoTotale>${pt}</PrezzoTotale>
         <AliquotaIVA>22.00</AliquotaIVA>
       </DettaglioLinee>`;
   });
+
+  const safeInvoiceNumber = escapeXml(invoiceNumber);
+  const safePec = escapeXml(customer.pec.trim().toLowerCase());
+  const safeCustomerAddress = escapeXml(
+    (customer.indirizzo + (customer.civico ? " " + customer.civico : "")).trim(),
+  );
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <p:FatturaElettronica versione="FPR12" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:p="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -152,31 +191,31 @@ export function buildFatturaPaXml(
     <DatiTrasmissione>
       <IdTrasmittente>
         <IdPaese>IT</IdPaese>
-        <IdCodice>${cedente.partitaIva}</IdCodice>
+        <IdCodice>${escapeXml(cedente.partitaIva)}</IdCodice>
       </IdTrasmittente>
-      <ProgressivoInvio>${invoiceNumber.replace(/[^A-Za-z0-9]/g, "").slice(-10)}</ProgressivoInvio>
+      <ProgressivoInvio>${escapeXml(invoiceNumber.replace(/[^A-Za-z0-9]/g, "").slice(-10))}</ProgressivoInvio>
       <FormatoTrasmissione>FPR12</FormatoTrasmissione>
-      <CodiceDestinatario>${sdiCode.toUpperCase()}</CodiceDestinatario>
-      ${customer.pec ? `<PECDestinatario>${customer.pec}</PECDestinatario>` : ""}
+      <CodiceDestinatario>${escapeXml(sdiCode.toUpperCase())}</CodiceDestinatario>
+      ${safePec ? `<PECDestinatario>${safePec}</PECDestinatario>` : ""}
     </DatiTrasmissione>
     <CedentePrestatore>
       <DatiAnagrafici>
         <IdFiscaleIVA>
           <IdPaese>IT</IdPaese>
-          <IdCodice>${cedente.partitaIva}</IdCodice>
+          <IdCodice>${escapeXml(cedente.partitaIva)}</IdCodice>
         </IdFiscaleIVA>
-        <CodiceFiscale>${cedente.codiceFiscale}</CodiceFiscale>
+        <CodiceFiscale>${escapeXml(cedente.codiceFiscale)}</CodiceFiscale>
         <Anagrafica>
-          <Denominazione>${cedente.denominazione}</Denominazione>
+          <Denominazione>${escapeXml(cedente.denominazione)}</Denominazione>
         </Anagrafica>
-        <RegimeFiscale>${cedente.regimeFiscale}</RegimeFiscale>
+        <RegimeFiscale>${escapeXml(cedente.regimeFiscale)}</RegimeFiscale>
       </DatiAnagrafici>
       <Sede>
-        <Indirizzo>${cedente.indirizzo}</Indirizzo>
-        <CAP>${cedente.cap}</CAP>
-        <Comune>${cedente.comune}</Comune>
-        <Provincia>${cedente.provincia}</Provincia>
-        <Nazione>${cedente.nazione}</Nazione>
+        <Indirizzo>${escapeXml(cedente.indirizzo)}</Indirizzo>
+        <CAP>${escapeXml(cedente.cap)}</CAP>
+        <Comune>${escapeXml(cedente.comune)}</Comune>
+        <Provincia>${escapeXml(cedente.provincia)}</Provincia>
+        <Nazione>${escapeXml(cedente.nazione)}</Nazione>
       </Sede>
     </CedentePrestatore>
     <CessionarioCommittente>
@@ -185,25 +224,25 @@ export function buildFatturaPaXml(
           customer.partitaIva
             ? `<IdFiscaleIVA>
           <IdPaese>IT</IdPaese>
-          <IdCodice>${customer.partitaIva.trim()}</IdCodice>
+          <IdCodice>${escapeXml(customer.partitaIva.trim())}</IdCodice>
         </IdFiscaleIVA>`
             : ""
         }
         ${
           customer.codiceFiscale
-            ? `<CodiceFiscale>${customer.codiceFiscale.trim().toUpperCase()}</CodiceFiscale>`
+            ? `<CodiceFiscale>${escapeXml(customer.codiceFiscale.trim().toUpperCase())}</CodiceFiscale>`
             : ""
         }
         <Anagrafica>
-          <Denominazione>${customer.ragioneSociale.replace(/[<>&'"]/g, "").trim()}</Denominazione>
+          <Denominazione>${escapeXml(customer.ragioneSociale.trim())}</Denominazione>
         </Anagrafica>
       </DatiAnagrafici>
       <Sede>
-        <Indirizzo>${(customer.indirizzo + (customer.civico ? " " + customer.civico : "")).replace(/[<>&'"]/g, "")}</Indirizzo>
-        <CAP>${customer.cap || "84016"}</CAP>
-        <Comune>${customer.comune.replace(/[<>&'"]/g, "")}</Comune>
-        <Provincia>${(customer.provincia || "SA").toUpperCase()}</Provincia>
-        <Nazione>${customer.nazione || "IT"}</Nazione>
+        <Indirizzo>${safeCustomerAddress}</Indirizzo>
+        <CAP>${escapeXml(customer.cap || "84016")}</CAP>
+        <Comune>${escapeXml(customer.comune.trim())}</Comune>
+        <Provincia>${escapeXml((customer.provincia || "SA").toUpperCase())}</Provincia>
+        <Nazione>${escapeXml(customer.nazione || "IT")}</Nazione>
       </Sede>
     </CessionarioCommittente>
   </FatturaElettronicaHeader>
@@ -213,7 +252,7 @@ export function buildFatturaPaXml(
         <TipoDocumento>TD01</TipoDocumento>
         <Divisa>EUR</Divisa>
         <Data>${dateISO.slice(0, 10)}</Data>
-        <Numero>${invoiceNumber}</Numero>
+        <Numero>${safeInvoiceNumber}</Numero>
         <ImportoTotaleDocumento>${ticket.total.toFixed(2)}</ImportoTotaleDocumento>
       </DatiGeneraliDocumento>
     </DatiGenerali>

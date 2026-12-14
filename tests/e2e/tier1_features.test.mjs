@@ -1056,7 +1056,7 @@ registerSuite("8. SDI 1-Click Invoice Modal & Protocol (R2)", async () => {
     );
     expect(xml).toContain('versione="FPR12"');
     expect(xml).toContain("<FormatoTrasmissione>FPR12</FormatoTrasmissione>");
-    expect(xml).toContain("<IdCodice>02847580651</IdCodice>");
+    expect(xml).toContain("<IdCodice>02187110651</IdCodice>");
     expect(xml).toContain("<DettaglioLinee>");
     expect(xml).toContain("<AliquotaIVA>22.00</AliquotaIVA>");
     expect(xml).toContain("<ImponibileImporto>");
@@ -1070,7 +1070,7 @@ registerSuite("8. SDI 1-Click Invoice Modal & Protocol (R2)", async () => {
     expect(payload.imponibileTotale).toBe(ticket.taxBreakdown.taxableBase);
     expect(payload.impostaTotale).toBe(ticket.taxBreakdown.vatAmount);
     expect(payload.summaryLines.length).toBe(ticket.items.length);
-    expect(payload.xmlFatturaPA).toContain("GIOIELLERIA ORO & CO");
+    expect(payload.xmlFatturaPA).toContain("GIOIELLERIA ORO &amp; CO");
     expect(payload.xmlFatturaPA).toContain(payload.invoiceNumber);
   });
 });

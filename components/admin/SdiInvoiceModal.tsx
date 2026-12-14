@@ -58,6 +58,8 @@ export function SdiInvoiceModal({
   const [viewTab, setViewTab] = useState<"form" | "xml">("form");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successDocId, setSuccessDocId] = useState<string | null>(null);
+  const [sentMode, setSentMode] = useState<"test" | "prod" | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const sdiPayload = useMemo(() => {
     return generateSdiPayload(customer, ticket, operator);
@@ -85,7 +87,7 @@ export function SdiInvoiceModal({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const validation = validateSdiCustomer(customer);
     if (!validation.isValid) {
@@ -94,19 +96,49 @@ export function SdiInvoiceModal({
       return;
     }
 
+    setSubmitError(null);
     setIsSubmitting(true);
-    // Simula trasmissione SDI ad Agenzia delle Entrate
-    window.setTimeout(() => {
-      setSuccessDocId(sdiPayload.invoiceNumber);
+    try {
+      const res = await fetch("/api/sdi/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          xmlFatturaPA: sdiPayload.xmlFatturaPA,
+          invoiceNumber: sdiPayload.invoiceNumber,
+          docType: "TD01",
+          counterpartyName: customer.ragioneSociale.trim(),
+          counterpartyVat: customer.partitaIva.trim() || customer.codiceFiscale.trim(),
+          totalAmount: sdiPayload.totaleDocumento,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        setSubmitError(data?.error || "Errore durante la trasmissione allo SDI.");
+        setIsSubmitting(false);
+        return;
+      }
+
+      const mode = data.mode === "prod" ? "prod" : "test";
+      const sdiDocId = String(
+        data?.providerResponse?.sdi_identificativo ||
+          data?.providerResponse?.id ||
+          sdiPayload.invoiceNumber,
+      );
+      setSentMode(mode);
+      setSuccessDocId(sdiDocId);
       setIsSubmitting(false);
 
       window.setTimeout(() => {
         onConfirmInvoice(customer, sdiPayload);
         onClose();
         setSuccessDocId(null);
+        setSentMode(null);
         setCustomer(initialCustomer);
-      }, 1200);
-    }, 700);
+      }, 1000);
+    } catch {
+      setSubmitError("Errore di rete nella comunicazione con il server SDI.");
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -483,10 +515,18 @@ export function SdiInvoiceModal({
           </button>
 
           <div className="flex items-center gap-3">
+            {submitError ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                {submitError}
+              </span>
+            ) : null}
+
             {successDocId ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-green-700">
                 <CheckCircle2 className="h-4 w-4" />
-                Fattura Trasmessa: {successDocId}
+                Fattura Trasmessa ({sentMode === "prod" ? "SDI Live" : "Sandbox Test"}):{" "}
+                {successDocId}
               </span>
             ) : null}
 
@@ -497,7 +537,7 @@ export function SdiInvoiceModal({
               className="inline-flex h-12 items-center justify-center gap-2 rounded-sm bg-navy px-6 text-xs font-bold uppercase tracking-[0.16em] text-white shadow-sm transition-all hover:bg-gold hover:text-ink disabled:opacity-60"
             >
               <Send className="h-4 w-4" />
-              {isSubmitting ? "Trasmissione SDI in corso…" : "Trasmessi allo SDI ed Emetti Fattura"}
+              {isSubmitting ? "Trasmissione SDI in corso…" : "Trasmetti allo SDI ed Emetti Fattura"}
             </button>
           </div>
         </div>
