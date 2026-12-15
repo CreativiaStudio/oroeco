@@ -59,6 +59,7 @@ import { SmartImage } from "@/components/ui/SmartImage";
 import { ProductInspectorModal } from "@/components/admin/ProductInspectorModal";
 import { JewelryLabelPrinterModal } from "@/components/admin/JewelryLabelPrinterModal";
 import { SupplierInvoiceStagingSection } from "@/components/admin/SupplierInvoiceStagingSection";
+import { AdminSdiBillingHub } from "@/components/admin/AdminSdiBillingHub";
 import { AdminCrmSection } from "@/components/admin/AdminCrmSection";
 import { AdminAnalyticsSection } from "@/components/admin/AdminAnalyticsSection";
 import { AdminBillingConnectionSection } from "@/components/admin/AdminBillingConnectionSection";
@@ -1027,6 +1028,11 @@ export function AdminDashboard() {
 
   const [passiveInvoices, setPassiveInvoices] = useState<RealPassiveInvoice[]>([]);
   const [activeInvoices, setActiveInvoices] = useState<RealActiveInvoice[]>([]);
+  const [stagedFromSdi, setStagedFromSdi] = useState<{
+    xml: string;
+    label?: string;
+    requestId: number;
+  } | null>(null);
   const [sdiConnection, setSdiConnection] = useState<{
     configured: boolean;
     mode: "test" | "prod";
@@ -2069,8 +2075,16 @@ export function AdminDashboard() {
                 ============================================================ */}
             {activeSection === "invoices" && (
               <div className="space-y-6">
+                {/* Centrale SDI + Autofatture Estere (TD17/18/19) + Storico Danea 2019-2026 */}
+                <AdminSdiBillingHub
+                  onStageInboundXml={(xml, label) => {
+                    setStagedFromSdi({ xml, label, requestId: Date.now() });
+                  }}
+                />
+
                 {/* Compartimento Stagno XML FatturaPA Reale */}
                 <SupplierInvoiceStagingSection
+                  externalXml={stagedFromSdi}
                   onCommitted={() => {
                     loadDbProducts();
                     void loadOpsData();

@@ -394,6 +394,102 @@ function normalizeIsoDate(raw: string | null): string | null {
   return m ? m[1] : null;
 }
 
+function decodeXmlBasic(text: string): string {
+  return text
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .trim();
+}
+
+function extractXmlTag(block: string, tagName: string): string | null {
+  const re = new RegExp(
+    `<(?:[\\w.-]+:)?${tagName}\\b[^>]*>([\\s\\S]*?)<\\/(?:[\\w.-]+:)?${tagName}>`,
+    "i",
+  );
+  const m = re.exec(block);
+  return m ? decodeXmlBasic(m[1]) : null;
+}
+
+function extractXmlBlock(xml: string, tagName: string): string {
+  const re = new RegExp(
+    `<(?:[\\w.-]+:)?${tagName}\\b[^>]*>[\\s\\S]*?<\\/(?:[\\w.-]+:)?${tagName}>`,
+    "i",
+  );
+  const m = re.exec(xml);
+  return m ? m[0] : "";
+}
+
+export const FISCAL_ARCHIVE_BUCKET = "oroeco-fiscal-archive";
+
+/**
+ * Calcola i prossimi progressivi reali (Fattura attiva 2026 es. "4" e Autofattura estera es. "41/RC")
+ * interrogando i documenti di produzione esistenti nell'anno richiesto.
+ */
+export async function computeNextInvoiceNumbers(
+  supabase: ReturnType<typeof getServiceSupabase>,
+  year = new Date().getFullYear(),
+): Promise<{
+  year: number;
+  nextActiveNumber: string;
+  lastActiveNumber: string | null;
+  nextRcNumber: string;
+  lastRcNumber: string | null;
+}> {
+  const startDate = `${year}-01-01`;
+  const endDate = `${year}-12-31`;
+
+  const { data } = await supabase
+    .from("oroeco_sdi_documents")
+    .select("doc_type, invoice_number, invoice_date, environment")
+    .eq("direction", "outbound")
+    .eq("environment", "prod")
+    .gte("invoice_date", startDate)
+    .lte("invoice_date", endDate)
+    .limit(1000);
+
+  let maxActive = 0;
+  let lastActiveNumber: string | null = null;
+  let maxRc = 0;
+  let lastRcNumber: string | null = null;
+
+  for (const row of data || []) {
+    const td = String(row.doc_type || "").toUpperCase();
+    const num = String(row.invoice_number || "").trim();
+    if (!num) continue;
+
+    if (["TD16", "TD17", "TD18", "TD19"].includes(td)) {
+      const rcMatch = /^(\d+)\s*\/\s*RC$/i.exec(num);
+      if (rcMatch) {
+        const val = Number.parseInt(rcMatch[1], 10);
+        if (val > maxRc) {
+          maxRc = val;
+          lastRcNumber = num;
+        }
+      }
+    } else if (td === "TD01" || td === "TD24") {
+      const intMatch = /^(\d+)$/.exec(num);
+      if (intMatch) {
+        const val = Number.parseInt(intMatch[1], 10);
+        if (val > maxActive) {
+          maxActive = val;
+          lastActiveNumber = num;
+        }
+      }
+    }
+  }
+
+  return {
+    year,
+    nextActiveNumber: String(maxActive + 1),
+    lastActiveNumber,
+    nextRcNumber: `${maxRc + 1}/RC`,
+    lastRcNumber,
+  };
+}
+
 /**
  * Inserisce o aggiorna su `oroeco_sdi_documents` un evento/documento proveniente da
  * webhook v2 o sincronizzazione `GET /fatture`, propagando lo stato anche su `oroeco_sales`.
@@ -408,29 +504,64 @@ export async function upsertSdiUpdateRecord(
   const parsedXml = xml && xml.includes("<") ? parseFatturaPaXml(xml) : null;
 
   const doc = item.dati_documento?.documento ?? {};
-  const counterparty =
-    direction === "inbound"
-      ? item.dati_documento?.mittente ?? {}
-      : item.dati_documento?.destinatario ?? {};
+  const xmlDocType = xml ? extractXmlTag(extractXmlBlock(xml, "DatiGeneraliDocumento") || xml, "TipoDocumento") : null;
+  const docType = (xmlDocType || asCleanString(doc.TipoDocumento) || asCleanString(doc.tipo) || "TD01").toUpperCase();
+  const isSelfInvoice = ["TD16", "TD17", "TD18", "TD19"].includes(docType);
+
+  const cedenteBlock = xml ? extractXmlBlock(xml, "CedentePrestatore") : "";
+  const cessionarioBlock = xml ? extractXmlBlock(xml, "CessionarioCommittente") : "";
+  const collegatiBlock = xml ? extractXmlBlock(xml, "DatiFattureCollegate") : "";
+
+  // Per inbound e autofatture TD16/TD17/TD18/TD19 la controparte è il CedentePrestatore (fornitore estero/italiano)
+  const useCedente = direction === "inbound" || isSelfInvoice;
+  const counterparty = useCedente
+    ? item.dati_documento?.mittente ?? {}
+    : item.dati_documento?.destinatario ?? {};
+  const partyXmlBlock = useCedente ? cedenteBlock : cessionarioBlock;
+
+  const xmlPartyName = partyXmlBlock
+    ? extractXmlTag(partyXmlBlock, "Denominazione") ||
+      [extractXmlTag(partyXmlBlock, "Nome"), extractXmlTag(partyXmlBlock, "Cognome")].filter(Boolean).join(" ") ||
+      null
+    : null;
+  const xmlPartyVat = partyXmlBlock
+    ? extractXmlTag(partyXmlBlock, "IdCodice") || extractXmlTag(partyXmlBlock, "CodiceFiscale")
+    : null;
+  const xmlPartyCountry = partyXmlBlock
+    ? extractXmlTag(partyXmlBlock, "Nazione") || extractXmlTag(partyXmlBlock, "IdPaese")
+    : null;
 
   const counterpartyName =
     asCleanString(counterparty.Denominazione) ||
     [asCleanString(counterparty.Nome), asCleanString(counterparty.Cognome)]
       .filter(Boolean)
       .join(" ") ||
+    xmlPartyName ||
     (direction === "inbound" ? parsedXml?.supplierName ?? null : null);
 
   const counterpartyVat =
     asCleanString(counterparty.PartitaIVA) ||
     asCleanString(counterparty.CodiceFiscale) ||
+    xmlPartyVat ||
     (direction === "inbound" ? parsedXml?.supplierVat ?? null : null);
 
+  const counterpartyCountry = (
+    asCleanString(counterparty.Nazione) ||
+    xmlPartyCountry ||
+    "IT"
+  ).toUpperCase();
+
   const invoiceNumber =
-    asCleanString(doc.Numero) || (direction === "inbound" ? parsedXml?.invoiceNumber ?? null : null);
+    asCleanString(doc.Numero) ||
+    (xml ? extractXmlTag(extractXmlBlock(xml, "DatiGeneraliDocumento") || xml, "Numero") : null) ||
+    (direction === "inbound" ? parsedXml?.invoiceNumber ?? null : null);
   const invoiceDate =
     normalizeIsoDate(asCleanString(doc.Data)) ||
+    normalizeIsoDate(xml ? extractXmlTag(extractXmlBlock(xml, "DatiGeneraliDocumento") || xml, "Data") : null) ||
     normalizeIsoDate(parsedXml?.invoiceDate ?? null);
-  const docType = asCleanString(doc.TipoDocumento) || asCleanString(doc.tipo) || "TD01";
+
+  const linkedDocNumber = collegatiBlock ? extractXmlTag(collegatiBlock, "IdDocumento") : null;
+  const linkedDocDate = normalizeIsoDate(collegatiBlock ? extractXmlTag(collegatiBlock, "Data") : null);
 
   const rawTotal = doc.ImportoTotaleDocumento ?? parsedXml?.totalAmount ?? null;
   const totalAmountNum = rawTotal !== null ? Number(rawTotal) : null;
@@ -446,6 +577,7 @@ export async function upsertSdiUpdateRecord(
       : null;
 
   const row = {
+    source: "sdi_api",
     provider_doc_id: Number(item.id),
     direction,
     environment,
@@ -458,6 +590,9 @@ export async function upsertSdiUpdateRecord(
     invoice_date: invoiceDate,
     counterparty_name: counterpartyName,
     counterparty_vat: counterpartyVat,
+    counterparty_country: counterpartyCountry,
+    linked_doc_number: linkedDocNumber,
+    linked_doc_date: linkedDocDate,
     total_amount: totalAmount,
     xml_content: xml,
     raw_payload: item as unknown as Record<string, unknown>,
@@ -473,7 +608,7 @@ export async function upsertSdiUpdateRecord(
     throw error;
   }
 
-  if (direction === "outbound") {
+  if (direction === "outbound" && !isSelfInvoice) {
     const mappedStatus = mapProviderStatusToSaleStatus(sdiStatus);
     if (sdiIdentificativo) {
       await supabase

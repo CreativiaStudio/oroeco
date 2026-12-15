@@ -286,13 +286,15 @@ export function generateSdiPayload(
   customer: SdiCustomerData,
   ticket: CassaTicket,
   operator: string = ticket.operator,
+  customInvoiceNumber?: string,
 ): SdiInvoicePayload {
   const now = new Date();
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, "0");
   const day = String(now.getDate()).padStart(2, "0");
   const randNum = Math.floor(Math.random() * 899 + 100);
-  const invoiceNumber = `FATT-${year}${month}${day}-${randNum}`;
+  const cleanCustom = customInvoiceNumber?.trim();
+  const invoiceNumber = cleanCustom || `FATT-${year}${month}${day}-${randNum}`;
   const dateISO = now.toISOString();
 
   const xmlFatturaPA = buildFatturaPaXml(invoiceNumber, dateISO, customer, ticket);
@@ -318,4 +320,294 @@ export function generateSdiPayload(
     imponibileTotale: ticket.taxBreakdown.taxableBase,
     impostaTotale: ticket.taxBreakdown.vatAmount,
   };
+}
+
+/* ==========================================================================
+   AUTOFATTURE & INTEGRAZIONI ESTERE (TD17 / TD18 / TD19 / TD16 — Guida AdE v1.9)
+   ========================================================================== */
+
+export type ForeignSelfInvoiceDocType = "TD18" | "TD19" | "TD17" | "TD16";
+
+export interface ForeignSelfInvoiceInput {
+  docType: ForeignSelfInvoiceDocType;
+  invoiceNumber: string; // es. "41/RC"
+  invoiceDate: string; // YYYY-MM-DD (data ricezione UE o effettuazione extra-UE)
+  supplierName: string;
+  supplierCountry: string; // ISO 3166-1 alpha-2 (es. DE, ES, CH)
+  supplierVat: string; // es. 137917938, A46147112, E-113.255.366
+  supplierAddress?: string;
+  supplierPostalCode?: string;
+  supplierCity?: string;
+  supplierRegime?: string; // default RF18
+  linkedInvoiceNumber: string; // DatiFattureCollegate.IdDocumento
+  linkedInvoiceDate: string; // DatiFattureCollegate.Data (YYYY-MM-DD)
+  description: string;
+  taxableAmount: number; // positivo o negativo (rettifica/nota credito v1.9 con stesso TD)
+  vatRate: number; // 22 | 10 | 4 | 0
+  natura?: string; // richiesto solo se vatRate === 0 (mai N6.* su TD17/TD18/TD19)
+  allowZeroAmount?: boolean;
+}
+
+export interface ForeignSelfInvoiceValidation {
+  isValid: boolean;
+  errors: Record<string, string>;
+  warnings: string[];
+}
+
+export interface ForeignDeadlineInfo {
+  dueDateISO: string;
+  ruleLabel: string;
+  isOverdue: boolean;
+  daysRemaining: number;
+}
+
+const EU_COUNTRIES = new Set([
+  "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR",
+  "DE", "GR", "HU", "IE", "LV", "LT", "LU", "MT", "NL", "PL",
+  "PT", "RO", "SK", "SI", "ES", "SE",
+]);
+
+const ALLOWED_ZERO_VAT_NATURA = new Set(["N2.1", "N2.2", "N3.4", "N3.5", "N3.6", "N4", "N5"]);
+
+export function computeForeignDeadline(
+  baseDateISO: string,
+  docType: ForeignSelfInvoiceDocType,
+  countryCode: string,
+  today: Date = new Date(),
+): ForeignDeadlineInfo {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec((baseDateISO || "").trim());
+  const baseDate = m
+    ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+    : new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+
+  const country = (countryCode || "").trim().toUpperCase();
+  const isEu = EU_COUNTRIES.has(country);
+
+  let dueUtc: Date;
+  let ruleLabel: string;
+
+  if (!isEu && (docType === "TD17" || docType === "TD19") && country !== "IT") {
+    // Extra-UE servizi non generici / beni già in Italia ex art. 17 c.2: riferimento prudenziale 12 gg vs 15 mese succ.
+    const day15Next = new Date(Date.UTC(baseDate.getUTCFullYear(), baseDate.getUTCMonth() + 1, 15));
+    dueUtc = day15Next;
+    ruleLabel =
+      "Operazione extra-UE: trasmettere entro 12 gg dall'effettuazione (o entro il 15 del mese successivo per servizi generici art. 7-ter).";
+  } else {
+    dueUtc = new Date(Date.UTC(baseDate.getUTCFullYear(), baseDate.getUTCMonth() + 1, 15));
+    ruleLabel = "Scadenza legale AdE: entro il 15 del mese successivo alla ricezione/effettuazione.";
+  }
+
+  const todayStart = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+  const daysRemaining = Math.round((dueUtc.getTime() - todayStart) / 86400000);
+  const dueDateISO = dueUtc.toISOString().slice(0, 10);
+
+  return {
+    dueDateISO,
+    ruleLabel,
+    isOverdue: daysRemaining < 0,
+    daysRemaining,
+  };
+}
+
+export function validateForeignSelfInvoice(
+  input: ForeignSelfInvoiceInput,
+): ForeignSelfInvoiceValidation {
+  const errors: Record<string, string> = {};
+  const warnings: string[] = [];
+
+  const country = (input.supplierCountry || "").trim().toUpperCase();
+  const vat = (input.supplierVat || "").trim().toUpperCase();
+  const isoDateRe = /^\d{4}-\d{2}-\d{2}$/;
+
+  if (!["TD18", "TD19", "TD17", "TD16"].includes(input.docType)) {
+    errors.docType = "Tipo documento SDI non valido.";
+  }
+
+  if (!input.invoiceNumber?.trim()) {
+    errors.invoiceNumber = "Numero autofattura obbligatorio (es. 41/RC).";
+  }
+
+  if (!isoDateRe.test((input.invoiceDate || "").trim())) {
+    errors.invoiceDate = "Data autofattura non valida (formato YYYY-MM-DD).";
+  }
+
+  if (!input.supplierName?.trim()) {
+    errors.supplierName = "Denominazione fornitore estero obbligatoria.";
+  }
+
+  if (!/^[A-Z]{2}$/.test(country)) {
+    errors.supplierCountry = "Codice Paese ISO 2 lettere obbligatorio (es. DE, ES, CH).";
+  } else if (input.docType !== "TD16" && country === "IT") {
+    errors.supplierCountry =
+      "Errore SDI 00473: per TD17/TD18/TD19 il Paese del cedente non può essere IT (usare TD16 per reverse charge interno).";
+  }
+
+  if (input.docType !== "TD16" && EU_COUNTRIES.has(country) && !vat) {
+    errors.supplierVat = `Partita IVA comunitaria obbligatoria per fornitori UE (${country}).`;
+  }
+
+  if (!input.linkedInvoiceNumber?.trim()) {
+    errors.linkedInvoiceNumber =
+      "Numero fattura originale del fornitore estero obbligatorio (<DatiFattureCollegate>).";
+  }
+
+  if (!isoDateRe.test((input.linkedInvoiceDate || "").trim())) {
+    errors.linkedInvoiceDate =
+      "Data fattura originale del fornitore estero obbligatoria (YYYY-MM-DD).";
+  }
+
+  if (!input.description?.trim()) {
+    errors.description = "Descrizione beni o servizi obbligatoria.";
+  }
+
+  if (!Number.isFinite(input.taxableAmount)) {
+    errors.taxableAmount = "Imponibile non valido.";
+  } else if (input.taxableAmount === 0 && !input.allowZeroAmount) {
+    errors.taxableAmount = "L'imponibile non può essere zero (spunta 'Importo zero' solo per campioni/omaggi già documentati).";
+  } else if (input.taxableAmount < 0) {
+    warnings.push(
+      `Nota di variazione/storno con importo negativo (Guida AdE v1.9): mantiene lo stesso TipoDocumento ${input.docType}, mai TD04.`,
+    );
+  }
+
+  if (!Number.isFinite(input.vatRate) || input.vatRate < 0 || input.vatRate > 100) {
+    errors.vatRate = "Aliquota IVA non valida.";
+  } else if (input.vatRate === 0) {
+    const nat = (input.natura || "").trim().toUpperCase();
+    if (input.docType !== "TD16" && nat.startsWith("N6")) {
+      errors.natura =
+        "Su TD17/TD18/TD19 NON va usato il codice Natura N6.*: applicare l'aliquota IVA italiana (es. 22%) oppure N2/N3/N4 in caso di esenzione/non imponibilità.";
+    } else if (!ALLOWED_ZERO_VAT_NATURA.has(nat)) {
+      errors.natura = "Con Aliquota IVA 0% indicare un codice Natura valido (es. N3.4, N3.6, N4).";
+    }
+  }
+
+  if (input.docType === "TD18" && country && !EU_COUNTRIES.has(country) && country !== "IT") {
+    warnings.push(
+      `Il fornitore ha Paese ${country} (extra-UE): per beni già sdoganati in Italia usare TD19; per merci importate con bolla doganale NON va emessa autofattura SDI.`,
+    );
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+    warnings,
+  };
+}
+
+export function buildForeignSelfInvoiceXml(
+  input: ForeignSelfInvoiceInput,
+  hubCode = "5NYCUR5",
+): string {
+  const cedente = OROECO_CEDENTE; // Oro&Co in autofattura è CessionarioCommittente
+  const supCountry = (input.supplierCountry || "DE").trim().toUpperCase();
+  const isEu = EU_COUNTRIES.has(supCountry);
+  let supVat = (input.supplierVat || "").trim().toUpperCase();
+  if (!supVat && !isEu && supCountry !== "IT") {
+    supVat = "OO99999999999";
+  }
+  // Rimuove eventuale prefisso ISO duplicato su Paesi UE (es. DE137917938 -> 137917938)
+  if (supCountry !== "CH" && supVat.startsWith(supCountry) && supVat.length > 4) {
+    supVat = supVat.slice(supCountry.length);
+  }
+
+  const rawCap = (input.supplierPostalCode || "").trim();
+  const safeCap = /^[0-9]{5}$/.test(rawCap) ? rawCap : "00000";
+  const safeAddress = escapeXml((input.supplierAddress || "Estero").trim());
+  const safeCity = escapeXml((input.supplierCity || "Estero").trim());
+  const safeRegime = escapeXml((input.supplierRegime || "RF18").trim());
+
+  const taxable = Number(input.taxableAmount.toFixed(2));
+  const vatRate = Number(input.vatRate.toFixed(2));
+  const vatAmount = Number(((taxable * vatRate) / 100).toFixed(2));
+  const totalDoc = Number((taxable + vatAmount).toFixed(2));
+  const natura = vatRate === 0 ? escapeXml((input.natura || "N3.6").trim().toUpperCase()) : "";
+
+  const cleanProgressivo =
+    input.invoiceNumber.replace(/[^A-Za-z0-9]/g, "").slice(-10) || "AF001";
+  const safeHub = /^[A-Z0-9]{7}$/i.test(hubCode.trim()) ? hubCode.trim().toUpperCase() : "5NYCUR5";
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<p:FatturaElettronica versione="FPR12" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:p="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <FatturaElettronicaHeader>
+    <DatiTrasmissione>
+      <IdTrasmittente>
+        <IdPaese>IT</IdPaese>
+        <IdCodice>${escapeXml(cedente.partitaIva)}</IdCodice>
+      </IdTrasmittente>
+      <ProgressivoInvio>${escapeXml(cleanProgressivo)}</ProgressivoInvio>
+      <FormatoTrasmissione>FPR12</FormatoTrasmissione>
+      <CodiceDestinatario>${escapeXml(safeHub)}</CodiceDestinatario>
+    </DatiTrasmissione>
+    <CedentePrestatore>
+      <DatiAnagrafici>
+        <IdFiscaleIVA>
+          <IdPaese>${escapeXml(supCountry)}</IdPaese>
+          <IdCodice>${escapeXml(supVat)}</IdCodice>
+        </IdFiscaleIVA>
+        <Anagrafica>
+          <Denominazione>${escapeXml(input.supplierName.trim())}</Denominazione>
+        </Anagrafica>
+        <RegimeFiscale>${safeRegime}</RegimeFiscale>
+      </DatiAnagrafici>
+      <Sede>
+        <Indirizzo>${safeAddress}</Indirizzo>
+        <CAP>${escapeXml(safeCap)}</CAP>
+        <Comune>${safeCity}</Comune>
+        <Nazione>${escapeXml(supCountry)}</Nazione>
+      </Sede>
+    </CedentePrestatore>
+    <CessionarioCommittente>
+      <DatiAnagrafici>
+        <IdFiscaleIVA>
+          <IdPaese>IT</IdPaese>
+          <IdCodice>${escapeXml(cedente.partitaIva)}</IdCodice>
+        </IdFiscaleIVA>
+        <CodiceFiscale>${escapeXml(cedente.codiceFiscale)}</CodiceFiscale>
+        <Anagrafica>
+          <Denominazione>${escapeXml(cedente.denominazione)}</Denominazione>
+        </Anagrafica>
+      </DatiAnagrafici>
+      <Sede>
+        <Indirizzo>${escapeXml(cedente.indirizzo)}</Indirizzo>
+        <CAP>${escapeXml(cedente.cap)}</CAP>
+        <Comune>${escapeXml(cedente.comune)}</Comune>
+        <Provincia>${escapeXml(cedente.provincia)}</Provincia>
+        <Nazione>${escapeXml(cedente.nazione)}</Nazione>
+      </Sede>
+    </CessionarioCommittente>
+    <SoggettoEmittente>CC</SoggettoEmittente>
+  </FatturaElettronicaHeader>
+  <FatturaElettronicaBody>
+    <DatiGenerali>
+      <DatiGeneraliDocumento>
+        <TipoDocumento>${escapeXml(input.docType)}</TipoDocumento>
+        <Divisa>EUR</Divisa>
+        <Data>${escapeXml(input.invoiceDate.slice(0, 10))}</Data>
+        <Numero>${escapeXml(input.invoiceNumber.trim())}</Numero>
+        <ImportoTotaleDocumento>${totalDoc.toFixed(2)}</ImportoTotaleDocumento>
+      </DatiGeneraliDocumento>
+      <DatiFattureCollegate>
+        <IdDocumento>${escapeXml(input.linkedInvoiceNumber.trim())}</IdDocumento>
+        <Data>${escapeXml(input.linkedInvoiceDate.slice(0, 10))}</Data>
+      </DatiFattureCollegate>
+    </DatiGenerali>
+    <DatiBeniServizi>
+      <DettaglioLinee>
+        <NumeroLinea>1</NumeroLinea>
+        <Descrizione>${escapeXml(input.description.trim())}</Descrizione>
+        <Quantita>1.00</Quantita>
+        <PrezzoUnitario>${taxable.toFixed(2)}</PrezzoUnitario>
+        <PrezzoTotale>${taxable.toFixed(2)}</PrezzoTotale>
+        <AliquotaIVA>${vatRate.toFixed(2)}</AliquotaIVA>${natura ? `\n        <Natura>${natura}</Natura>` : ""}
+      </DettaglioLinee>
+      <DatiRiepilogo>
+        <AliquotaIVA>${vatRate.toFixed(2)}</AliquotaIVA>${natura ? `\n        <Natura>${natura}</Natura>` : ""}
+        <ImponibileImporto>${taxable.toFixed(2)}</ImponibileImporto>
+        <Imposta>${vatAmount.toFixed(2)}</Imposta>
+        <EsigibilitaIVA>I</EsigibilitaIVA>
+      </DatiRiepilogo>
+    </DatiBeniServizi>
+  </FatturaElettronicaBody>
+</p:FatturaElettronica>`.trim();
 }

@@ -70,6 +70,22 @@ export async function POST(req: Request) {
     typeof body.counterpartyVat === "string" && body.counterpartyVat.trim()
       ? body.counterpartyVat.trim()
       : null;
+  const counterpartyCountry =
+    typeof body.counterpartyCountry === "string" && body.counterpartyCountry.trim()
+      ? body.counterpartyCountry.trim().toUpperCase()
+      : "IT";
+  const invoiceDateRaw =
+    typeof body.invoiceDate === "string" && /^\d{4}-\d{2}-\d{2}/.test(body.invoiceDate.trim())
+      ? body.invoiceDate.trim().slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+  const linkedDocNumber =
+    typeof body.linkedDocNumber === "string" && body.linkedDocNumber.trim()
+      ? body.linkedDocNumber.trim()
+      : null;
+  const linkedDocDate =
+    typeof body.linkedDocDate === "string" && /^\d{4}-\d{2}-\d{2}/.test(body.linkedDocDate.trim())
+      ? body.linkedDocDate.trim().slice(0, 10)
+      : null;
   const totalAmountNum = Number(body.totalAmount);
   const totalAmount = Number.isFinite(totalAmountNum) ? Number(totalAmountNum.toFixed(2)) : null;
   const saleId = typeof body.saleId === "string" && body.saleId.trim() ? body.saleId.trim() : null;
@@ -86,6 +102,7 @@ export async function POST(req: Request) {
     .from("oroeco_sdi_documents")
     .upsert(
       {
+        source: "sdi_api",
         provider_doc_id: pData.id,
         direction: "outbound",
         environment: mode,
@@ -95,9 +112,12 @@ export async function POST(req: Request) {
         sdi_message: pData.sdi_messaggio || null,
         doc_type: docType,
         invoice_number: invoiceNumber,
-        invoice_date: new Date().toISOString().slice(0, 10),
+        invoice_date: invoiceDateRaw,
         counterparty_name: counterpartyName,
         counterparty_vat: counterpartyVat,
+        counterparty_country: counterpartyCountry,
+        linked_doc_number: linkedDocNumber,
+        linked_doc_date: linkedDocDate,
         total_amount: totalAmount,
         xml_content: pData.sdi_fattura || xmlFatturaPA || null,
         raw_payload: pData as unknown as Record<string, unknown>,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Building2,
@@ -54,6 +54,7 @@ export function SdiInvoiceModal({
   onConfirmInvoice,
 }: SdiInvoiceModalProps) {
   const [customer, setCustomer] = useState<SdiCustomerData>(initialCustomer);
+  const [customInvoiceNumber, setCustomInvoiceNumber] = useState("");
   const [errors, setErrors] = useState<SdiValidationErrors>({});
   const [viewTab, setViewTab] = useState<"form" | "xml">("form");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -61,9 +62,29 @@ export function SdiInvoiceModal({
   const [sentMode, setSentMode] = useState<"test" | "prod" | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    fetch("/api/sdi/status?limit=1", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        const nextNum = data?.nextNumbers?.nextActiveNumber;
+        if (typeof nextNum === "string" && nextNum.trim()) {
+          setCustomInvoiceNumber((prev) => prev || nextNum.trim());
+        }
+      })
+      .catch(() => {
+        /* mantieni progressivo automatico */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
   const sdiPayload = useMemo(() => {
-    return generateSdiPayload(customer, ticket, operator);
-  }, [customer, ticket, operator]);
+    return generateSdiPayload(customer, ticket, operator, customInvoiceNumber || undefined);
+  }, [customer, ticket, operator, customInvoiceNumber]);
 
   if (!isOpen) return null;
 

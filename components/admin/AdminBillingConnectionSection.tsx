@@ -228,6 +228,11 @@ export function AdminBillingConnectionSection({
     webhookConfigured: boolean;
     endpoint: string;
   } | null>(null);
+  const [sdiNextNumbers, setSdiNextNumbers] = useState<{
+    year: number;
+    nextActiveNumber: string;
+    nextRcNumber: string;
+  } | null>(null);
   const [sdiLiveTest, setSdiLiveTest] = useState<{
     status: RequestStatus;
     message: string;
@@ -271,11 +276,12 @@ export function AdminBillingConnectionSection({
     }
 
     let cancelled = false;
-    fetch("/api/sdi/status", { cache: "no-store" })
+    fetch("/api/sdi/status?limit=1", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled || !data?.config) return;
         setSdiServerSummary(data.config);
+        if (data.nextNumbers) setSdiNextNumbers(data.nextNumbers);
         if (data.config.codiceDestinatario) {
           setSdiConfig((current) => ({
             ...current,
@@ -567,6 +573,12 @@ export function AdminBillingConnectionSection({
                 <span>
                   Webhook v2: <strong>{sdiServerSummary.webhookConfigured ? "Configurato" : "Assente"}</strong>
                 </span>
+                {sdiNextNumbers && (
+                  <span className="font-mono">
+                    Progressivi {sdiNextNumbers.year}: <strong>N. {sdiNextNumbers.nextActiveNumber}</strong> ·{" "}
+                    <strong>{sdiNextNumbers.nextRcNumber}</strong>
+                  </span>
+                )}
               </div>
               <span className="font-mono text-[0.66rem] text-[#4E423E]">
                 {sdiServerSummary.endpoint}

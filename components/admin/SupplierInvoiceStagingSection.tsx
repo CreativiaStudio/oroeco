@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   BadgeCheck,
@@ -57,6 +57,7 @@ interface CommittedHistoryItem {
 
 interface SupplierInvoiceStagingSectionProps {
   onCommitted?: () => void;
+  externalXml?: { xml: string; label?: string; requestId: number } | null;
 }
 
 const BRAND_OPTIONS = [
@@ -78,7 +79,9 @@ const BRAND_OPTIONS = [
 
 export function SupplierInvoiceStagingSection({
   onCommitted,
+  externalXml,
 }: SupplierInvoiceStagingSectionProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const [header, setHeader] = useState<ParsedHeader | null>(null);
   const [rows, setRows] = useState<StagedInvoiceRow[]>([]);
   const [brand, setBrand] = useState("Stroili");
@@ -106,7 +109,7 @@ export function SupplierInvoiceStagingSection({
     void loadHistory();
   }, []);
 
-  const stageXmlContent = async (xmlContent: string) => {
+  const stageXmlContent = useCallback(async (xmlContent: string) => {
     setErrorMsg("");
     setCommitBanner("");
     setStaging(true);
@@ -131,7 +134,13 @@ export function SupplierInvoiceStagingSection({
     } finally {
       setStaging(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!externalXml?.xml) return;
+    void stageXmlContent(externalXml.xml);
+    containerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [externalXml, stageXmlContent]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -180,7 +189,7 @@ export function SupplierInvoiceStagingSection({
   const includedRows = rows.filter((r) => r.included);
 
   return (
-    <div className="space-y-4">
+    <div ref={containerRef} className="space-y-4">
       <div className="overflow-hidden rounded-sm border border-[#E5E0D5] bg-white shadow-xs">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E5E0D5] bg-[#F8F7F4] px-5 py-5">
           <div className="flex items-start gap-3">
