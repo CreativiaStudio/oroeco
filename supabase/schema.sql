@@ -695,7 +695,8 @@ CREATE TABLE IF NOT EXISTS public.oroeco_cold_archives (
       'analytics_monthly',
       'audit_log',
       'inventory_transactions',
-      'cookie_consents'
+      'cookie_consents',
+      'abandoned_carts'
     )
   ),
   period_key TEXT NOT NULL,

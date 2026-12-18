@@ -15,7 +15,8 @@ export type ColdArchiveDataset =
   | "analytics_monthly"
   | "audit_log"
   | "inventory_transactions"
-  | "cookie_consents";
+  | "cookie_consents"
+  | "abandoned_carts";
 
 export interface ColdArchiveRecord {
   id: string;
@@ -260,9 +261,9 @@ function buildAnalyticsMonthSummary(rows: Array<{ kind: "rollup" | "ga4"; dateKe
     formStartEvents,
     channels: Array.from(channelsMap.values()),
     devices,
-    topPages: Array.from(pagesMap.values()).sort((a, b) => b.views - a.views).slice(0, 25),
-    topProducts: Array.from(productsMap.values()).sort((a, b) => b.views - a.views).slice(0, 25),
-    topBrands: Array.from(brandsMap.values()).sort((a, b) => b.views - a.views).slice(0, 20),
+    topPages: Array.from(pagesMap.values()).sort((a, b) => b.views - a.views).slice(0, 50),
+    topProducts: Array.from(productsMap.values()).sort((a, b) => b.views - a.views).slice(0, 100),
+    topBrands: Array.from(brandsMap.values()).sort((a, b) => b.views - a.views).slice(0, 30),
     dailySeries,
     rollupsCount: rollups.length,
     ga4SnapshotsCount: ga4s.length,
@@ -299,6 +300,42 @@ function buildCookieConsentSummary(rows: any[]) {
     analyticsAccepted,
     marketingAccepted,
     byDay: Array.from(byDayMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
+  };
+}
+
+function buildAbandonedCartsSummary(rows: any[]) {
+  const validRows = rows.filter((c) => !String(c.visitor_id || "").startsWith("vid_test_"));
+  const recoverable = validRows.filter((c) => c.status !== "converted");
+  let recoverableValue = 0;
+  let recoverableItems = 0;
+  let withContactCount = 0;
+  const prodCount = new Map<string, { name: string; count: number; value: number }>();
+
+  for (const c of recoverable) {
+    recoverableValue += Number(c.subtotal || 0);
+    recoverableItems += Number(c.item_count || 0);
+    if (c.phone || c.email) withContactCount += 1;
+    const items = Array.isArray(c.items) ? c.items : [];
+    for (const it of items) {
+      const name = String(it?.product?.name || it?.name || "Articolo");
+      const qty = Number(it?.quantity || 1);
+      const price = Number(it?.product?.price ?? it?.price ?? 0);
+      const prev = prodCount.get(name) || { name, count: 0, value: 0 };
+      prev.count += qty;
+      prev.value += price * qty;
+      prodCount.set(name, prev);
+    }
+  }
+
+  return {
+    totalCarts: validRows.length,
+    recoverableCount: recoverable.length,
+    recoverableValue: Number(recoverableValue.toFixed(2)),
+    recoverableItems,
+    withContactCount,
+    topAbandonedProducts: Array.from(prodCount.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 25),
   };
 }
 
@@ -662,13 +699,49 @@ export async function runColdArchiveCycle(options?: {
     archivedResults.push({ dataset: "cookie_consents", ...res });
   }
 
-  // E) SNAPSHOT NON-DISTRUTTIVO DEL MESE CORRENTE SU R2 (opzionale su richiesta/test)
+  // E) CARRELLI ABBANDONATI (> 90gg — protetti su R2 prima di qualsiasi eliminazione)
+  const oldCartRows = await fetchAllPaged<any>(
+    (from, to) =>
+      supabase
+        .from("oroeco_abandoned_carts")
+        .select("*")
+        .lt("created_at", cutoffIso)
+        .order("created_at", { ascending: true })
+        .range(from, to),
+    { label: "ColdArchive abandoned_carts >90d" },
+  );
+  const oldInactiveCarts = oldCartRows.filter(
+    (c) => String(c.last_activity_at || c.created_at || "") < cutoffIso,
+  );
+  const cartsByMonth = new Map<string, any[]>();
+  for (const c of oldInactiveCarts) {
+    const pk = String(c.last_activity_at || c.created_at || "").slice(0, 7);
+    if (!pk) continue;
+    const arr = cartsByMonth.get(pk) || [];
+    arr.push(c);
+    cartsByMonth.set(pk, arr);
+  }
+  for (const [periodKey, rows] of cartsByMonth.entries()) {
+    const res = await crystallizeMonthToR2({
+      supabase,
+      dataset: "abandoned_carts",
+      periodKey,
+      newRows: rows,
+      rowKey: (r) => String(r.id),
+      buildSummary: buildAbandonedCartsSummary,
+      pruneFn: () =>
+        deleteByIdsBatched(supabase, "oroeco_abandoned_carts", rows.map((r) => String(r.id))),
+    });
+    archivedResults.push({ dataset: "abandoned_carts", ...res });
+  }
+
+  // F) SNAPSHOT NON-DISTRUTTIVO DEL MESE CORRENTE SU R2 (opzionale su richiesta/test)
   if (options?.snapshotCurrent) {
     const currentPeriod = todayDate.slice(0, 7);
     const monthStartDate = `${currentPeriod}-01`;
     const monthStartIso = `${monthStartDate}T00:00:00.000Z`;
 
-    const [curRollups, curGa4, curAudit] = await Promise.all([
+    const [curRollups, curGa4, curAudit, curCarts] = await Promise.all([
       fetchAllPaged<any>(
         (from, to) =>
           supabase
@@ -698,6 +771,17 @@ export async function runColdArchiveCycle(options?: {
             .order("created_at", { ascending: true })
             .range(from, to),
         { label: "Snapshot current audit" },
+      ),
+      fetchAllPaged<any>(
+        (from, to) =>
+          supabase
+            .from("oroeco_abandoned_carts")
+            .select("*")
+            .not("visitor_id", "like", "vid_test_%")
+            .gte("created_at", monthStartIso)
+            .order("created_at", { ascending: true })
+            .range(from, to),
+        { label: "Snapshot current carts" },
       ),
     ]);
 
@@ -744,6 +828,18 @@ export async function runColdArchiveCycle(options?: {
       });
       archivedResults.push({ dataset: "audit_log", snapshotOnly: true, ...snapAudit });
     }
+
+    if (curCarts.length > 0) {
+      const snapCarts = await crystallizeMonthToR2({
+        supabase,
+        dataset: "abandoned_carts",
+        periodKey: currentPeriod,
+        newRows: curCarts,
+        rowKey: (r) => String(r.id),
+        buildSummary: buildAbandonedCartsSummary,
+      });
+      archivedResults.push({ dataset: "abandoned_carts", snapshotOnly: true, ...snapCarts });
+    }
   }
 
   return {
@@ -764,6 +860,7 @@ export async function getColdArchiveStatus(
     auditRes,
     invRes,
     consentsRes,
+    cartsRes,
     sdiRes,
     productsRes,
     archivesRes,
@@ -774,6 +871,10 @@ export async function getColdArchiveStatus(
     supabase.from("oroeco_audit_log").select("id", { count: "exact", head: true }),
     supabase.from("oroeco_inventory_transactions").select("id", { count: "exact", head: true }),
     supabase.from("oroeco_cookie_consents").select("id", { count: "exact", head: true }),
+    supabase
+      .from("oroeco_abandoned_carts")
+      .select("id", { count: "exact", head: true })
+      .not("visitor_id", "like", "vid_test_%"),
     supabase.from("oroeco_sdi_documents").select("id", { count: "exact", head: true }),
     supabase.from("oroeco_products").select("id", { count: "exact", head: true }),
     supabase
@@ -797,6 +898,7 @@ export async function getColdArchiveStatus(
       auditLog: auditRes.count ?? 0,
       inventoryTransactions: invRes.count ?? 0,
       cookieConsents: consentsRes.count ?? 0,
+      abandonedCarts: cartsRes.count ?? 0,
       sdiDocuments: sdiRes.count ?? 0,
       products: productsRes.count ?? 0,
     },

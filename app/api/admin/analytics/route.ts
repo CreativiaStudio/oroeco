@@ -198,7 +198,7 @@ export async function GET(req: Request) {
         sb
           .from("oroeco_cold_archives")
           .select("dataset,period_key,summary,pruned_at")
-          .in("dataset", ["analytics_monthly", "cookie_consents"])
+          .in("dataset", ["analytics_monthly", "cookie_consents", "abandoned_carts"])
           .order("period_key", { ascending: true }),
       ]);
 
@@ -403,6 +403,11 @@ export async function GET(req: Request) {
     const hotConsentMonths = new Set<string>(
       consents.map((c) => toDayKey(c.created_at).slice(0, 7)).filter(Boolean),
     );
+    const hotCartMonths = new Set<string>(
+      (cartsRes.data || [])
+        .map((c: any) => toDayKey(String(c.last_activity_at || c.created_at || "")).slice(0, 7))
+        .filter(Boolean),
+    );
     const startMonthKey = startDateOnly ? startDateOnly.slice(0, 7) : null;
 
     let coldConsentsCount = 0;
@@ -410,6 +415,13 @@ export async function GET(req: Request) {
     let coldAnalyticsAccepted = 0;
     let coldMarketingAccepted = 0;
     const coldConsentDays: Array<{ date: string; total: number; analytics: number }> = [];
+    const coldDailySeriesMap = new Map<
+      string,
+      { visitors: number; sessions: number; pageViews: number; productViews: number; addToCart: number }
+    >();
+    let coldCartsCount = 0;
+    let coldCartsValue = 0;
+    let coldCartsItems = 0;
 
     for (const arch of coldArchives) {
       const pk = String(arch.period_key || "");
@@ -479,6 +491,22 @@ export async function GET(req: Request) {
             brandStats.set(brand, prev);
           }
         }
+        if (Array.isArray(sum.dailySeries)) {
+          for (const ds of sum.dailySeries) {
+            if (!ds?.date) continue;
+            coldDailySeriesMap.set(String(ds.date), {
+              visitors: Number(ds.visitors || 0),
+              sessions: Number(ds.sessions || 0),
+              pageViews: Number(ds.pageViews || 0),
+              productViews: Number(ds.productViews || 0),
+              addToCart: Number(ds.addToCart || 0),
+            });
+          }
+        }
+      } else if (arch.dataset === "abandoned_carts" && arch.pruned_at && !hotCartMonths.has(pk)) {
+        coldCartsCount += Number(sum.recoverableCount || 0);
+        coldCartsValue += Number(sum.recoverableValue || 0);
+        coldCartsItems += Number(sum.recoverableItems || 0);
       } else if (arch.dataset === "cookie_consents" && arch.pruned_at && !hotConsentMonths.has(pk)) {
         coldConsentsCount += Number(sum.totalConsents || 0);
         coldConsentUniqueVisitorsCount += Number(sum.uniqueVisitorsCount || 0);
@@ -653,20 +681,22 @@ export async function GET(req: Request) {
     const marketingAccepted =
       consents.filter((c) => Boolean(c.categories?.marketing)).length + coldMarketingAccepted;
 
-    // Serie giornaliera continua (GA4 storico + rollup compatti + live events di giornata)
+    // Serie giornaliera continua (R2 archivi >90gg + GA4 storico + rollup compatti + live events)
     let seriesDays = Math.min(90, Math.max(1, days));
     if (rangeKey === "all") {
       const oldestCandidates = [
+        ...Array.from(coldDailySeriesMap.keys()),
         ...Array.from(ga4ByDate.keys()),
         ...Array.from(rollupByDate.keys()),
         ...Array.from(dailyLiveMap.keys()),
       ].sort();
       if (oldestCandidates.length > 0) {
-        const diff = Math.ceil(
-          (Date.now() - new Date(`${oldestCandidates[0]}T00:00:00.000Z`).getTime()) /
-            (24 * 60 * 60 * 1000),
-        ) + 1;
-        seriesDays = Math.min(90, Math.max(1, diff));
+        const diff =
+          Math.ceil(
+            (Date.now() - new Date(`${oldestCandidates[0]}T00:00:00.000Z`).getTime()) /
+              (24 * 60 * 60 * 1000),
+          ) + 1;
+        seriesDays = Math.min(3650, Math.max(1, diff));
       }
     }
     const dailySeries: Array<{
@@ -686,27 +716,34 @@ export async function GET(req: Request) {
       const rollup = rollupByDate.get(isoDay);
       const liveDay = dailyLiveMap.get(isoDay);
       const consentDay = consentDayMap.get(isoDay);
+      const coldDay = coldDailySeriesMap.get(isoDay);
+
+      if (!ga4 && !rollup && !liveDay && !consentDay && !coldDay && seriesDays > 90) {
+        continue;
+      }
 
       const baseVisitors = ga4
         ? (ga4.active_users || 0)
         : rollup
           ? Number(rollup.unique_visitors || 0)
-          : 0;
+          : coldDay
+            ? coldDay.visitors
+            : 0;
       const visitors = Math.max(
         baseVisitors + (liveDay ? liveDay.visitors.size : 0),
         consentDay ? consentDay.visitors.size : 0,
       );
       const sessionsCount =
-        (ga4 ? (ga4.sessions || 0) : rollup ? Number(rollup.unique_sessions || 0) : 0) +
+        (ga4 ? (ga4.sessions || 0) : rollup ? Number(rollup.unique_sessions || 0) : coldDay ? coldDay.sessions : 0) +
         (liveDay ? liveDay.sessions.size : 0);
       const pageViewsCount =
-        (ga4 ? (ga4.screen_page_views || 0) : rollup ? Number(rollup.page_views || 0) : 0) +
+        (ga4 ? (ga4.screen_page_views || 0) : rollup ? Number(rollup.page_views || 0) : coldDay ? coldDay.pageViews : 0) +
         (liveDay ? liveDay.pageViews : 0);
       const productViewsCount =
-        (ga4 ? (ga4.view_item_count || 0) : rollup ? Number(rollup.product_views || 0) : 0) +
+        (ga4 ? (ga4.view_item_count || 0) : rollup ? Number(rollup.product_views || 0) : coldDay ? coldDay.productViews : 0) +
         (liveDay ? liveDay.productViews : 0);
       const addToCartCountDay =
-        (ga4 ? (ga4.add_to_cart_count || 0) : rollup ? Number(rollup.add_to_cart || 0) : 0) +
+        (ga4 ? (ga4.add_to_cart_count || 0) : rollup ? Number(rollup.add_to_cart || 0) : coldDay ? coldDay.addToCart : 0) +
         (liveDay ? liveDay.addToCart : 0);
 
       dailySeries.push({
@@ -897,11 +934,11 @@ export async function GET(req: Request) {
 
     const topProducts = Array.from(productStats.values())
       .sort((a, b) => b.addToCart * 3 + b.views - (a.addToCart * 3 + a.views))
-      .slice(0, 15);
+      .slice(0, 60);
 
     const topBrands = Array.from(brandStats.values())
       .sort((a, b) => b.views + b.addToCart * 3 - (a.views + a.addToCart * 3))
-      .slice(0, 12);
+      .slice(0, 20);
 
     // Vendite reali nel periodo (paginato senza tetto 1.000)
     let totalRevenue = 0;
@@ -923,22 +960,18 @@ export async function GET(req: Request) {
       }
     }
 
-    // Carrelli reali abbandonati / da recuperare
+    // Carrelli reali abbandonati / da recuperare (caldi + mesi potati su R2)
     const allCarts = cartsRes.data || [];
     const recoverableCarts = allCarts.filter((c) => c.status !== "converted");
     const recoverableCartsInRange = startIso
       ? recoverableCarts.filter((c) => String(c.last_activity_at || c.created_at) >= startIso)
       : recoverableCarts;
 
-    const abandonedCartsCount = recoverableCarts.length;
-    const abandonedCartsValue = recoverableCarts.reduce(
-      (sum, c) => sum + Number(c.subtotal || 0),
-      0,
-    );
-    const abandonedCartsItems = recoverableCarts.reduce(
-      (sum, c) => sum + Number(c.item_count || 0),
-      0,
-    );
+    const abandonedCartsCount = recoverableCarts.length + coldCartsCount;
+    const abandonedCartsValue =
+      recoverableCarts.reduce((sum, c) => sum + Number(c.subtotal || 0), 0) + coldCartsValue;
+    const abandonedCartsItems =
+      recoverableCarts.reduce((sum, c) => sum + Number(c.item_count || 0), 0) + coldCartsItems;
 
     const effectivePdpVisitors = Math.max(
       pdpVisitors.size + rollupPdpVisitorsSum,
@@ -1020,7 +1053,7 @@ export async function GET(req: Request) {
         phoneClicks,
         appointmentsCount: Math.max(appointmentsRes.count || 0, leadEventsCount),
         abandonedCartsCount,
-        abandonedCartsInRangeCount: recoverableCartsInRange.length,
+        abandonedCartsInRangeCount: recoverableCartsInRange.length + coldCartsCount,
         abandonedCartsValue: Number(abandonedCartsValue.toFixed(2)),
         abandonedCartsItems,
         cartAbandonmentRate,

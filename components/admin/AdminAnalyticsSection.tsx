@@ -26,6 +26,7 @@ import {
   Tablet,
   TrendingUp,
   Users,
+  X,
 } from "lucide-react";
 import {
   CartesianGrid,
@@ -225,6 +226,50 @@ export function AdminAnalyticsSection() {
   } | null>(null);
   const [archiveActionLoading, setArchiveActionLoading] = useState<"snapshot" | "rotate" | null>(null);
   const [archiveMessage, setArchiveMessage] = useState<string | null>(null);
+  const [archiveViewer, setArchiveViewer] = useState<{
+    loading: boolean;
+    title: string;
+    dataset: string;
+    periodKey: string;
+    summary: Record<string, any>;
+    rows: any[];
+    error?: string;
+  } | null>(null);
+  const [archiveViewerSearch, setArchiveViewerSearch] = useState("");
+
+  const handleViewArchive = async (arch: { id: string; dataset: string; period_key: string }) => {
+    setArchiveViewerSearch("");
+    setArchiveViewer({
+      loading: true,
+      title: `${arch.dataset} — ${arch.period_key}`,
+      dataset: arch.dataset,
+      periodKey: arch.period_key,
+      summary: {},
+      rows: [],
+    });
+    try {
+      const res = await fetch(`/api/admin/archives?view=${arch.id}`, { cache: "no-store" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.ok) {
+        setArchiveViewer((prev) =>
+          prev ? { ...prev, loading: false, error: json?.error || "Errore lettura R2." } : null,
+        );
+        return;
+      }
+      setArchiveViewer({
+        loading: false,
+        title: `${arch.dataset} — ${arch.period_key}`,
+        dataset: arch.dataset,
+        periodKey: arch.period_key,
+        summary: json.data?.summary || json.archive?.summary || {},
+        rows: Array.isArray(json.data?.rows) ? json.data.rows : [],
+      });
+    } catch {
+      setArchiveViewer((prev) =>
+        prev ? { ...prev, loading: false, error: "Errore di rete verso archivio R2." } : null,
+      );
+    }
+  };
 
   const loadArchiveStatus = useCallback(async () => {
     try {
@@ -1199,14 +1244,15 @@ export function AdminAnalyticsSection() {
 
         <div className="p-5 space-y-5">
           {archiveStatus && (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+            <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-5 lg:grid-cols-9">
               {[
                 { label: "Eventi Raw", val: archiveStatus.hotCounts.analyticsEvents },
                 { label: "Rollup Giorni", val: archiveStatus.hotCounts.analyticsDailyRollups },
                 { label: "Snapshot GA4", val: archiveStatus.hotCounts.ga4Snapshots },
-                { label: "Scatola Nera / Audit", val: archiveStatus.hotCounts.auditLog },
-                { label: "Consensi Cookie", val: archiveStatus.hotCounts.cookieConsents },
-                { label: "Movimenti Stock", val: archiveStatus.hotCounts.inventoryTransactions },
+                { label: "Scatola Nera", val: archiveStatus.hotCounts.auditLog },
+                { label: "Carrelli Abb.", val: archiveStatus.hotCounts.abandonedCarts },
+                { label: "Consensi GDPR", val: archiveStatus.hotCounts.cookieConsents },
+                { label: "Movim. Stock", val: archiveStatus.hotCounts.inventoryTransactions },
                 { label: "Fatture SDI", val: archiveStatus.hotCounts.sdiDocuments },
                 { label: "Prodotti", val: archiveStatus.hotCounts.products },
               ].map((stat) => (
@@ -1263,13 +1309,23 @@ export function AdminAnalyticsSection() {
                         </span>
                       </td>
                       <td className="px-4 py-2.5 text-right">
-                        <a
-                          href={`/api/admin/archives?download=${arch.id}`}
-                          className="inline-flex items-center gap-1 rounded-sm border border-[#E5E0D5] bg-white px-2.5 py-1 text-[0.65rem] font-semibold text-ink hover:border-[#C5A059]"
-                        >
-                          <Download className="h-3 w-3 text-[#C5A059]" />
-                          Scarica JSON
-                        </a>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleViewArchive(arch)}
+                            className="inline-flex items-center gap-1 rounded-sm bg-[#012236] px-2.5 py-1 text-[0.65rem] font-semibold text-[#C5A059] hover:bg-[#023351]"
+                          >
+                            <Eye className="h-3 w-3" />
+                            Visualizza
+                          </button>
+                          <a
+                            href={`/api/admin/archives?download=${arch.id}`}
+                            className="inline-flex items-center gap-1 rounded-sm border border-[#E5E0D5] bg-white px-2.5 py-1 text-[0.65rem] font-semibold text-ink hover:border-[#C5A059]"
+                          >
+                            <Download className="h-3 w-3 text-[#C5A059]" />
+                            Scarica JSON
+                          </a>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1283,6 +1339,192 @@ export function AdminAnalyticsSection() {
           )}
         </div>
       </section>
+
+      {/* Modale Visualizzatore Archivio Decifrato R2 & Scatola Nera */}
+      {archiveViewer && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+          <button
+            type="button"
+            aria-label="Chiudi visualizzatore archivio R2"
+            onClick={() => setArchiveViewer(null)}
+            className="absolute inset-0 bg-ink/60 backdrop-blur-sm"
+          />
+          <div className="relative flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-sm border border-[#E5E0D5] bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#E5E0D5] bg-[#012236] px-5 py-3.5 text-white">
+              <div>
+                <h4 className="font-serif text-base font-semibold text-white">
+                  Archivio Decifrato Cloudflare R2 · {archiveViewer.title}
+                </h4>
+                <p className="text-[0.68rem] text-white/75">
+                  Contenuto integrale cifrato AES-256-GCM recuperato al volo da Cloudflare R2
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setArchiveViewer(null)}
+                className="grid h-8 w-8 place-items-center rounded-sm border border-white/20 text-white hover:border-[#C5A059] hover:text-[#C5A059]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+              {archiveViewer.loading ? (
+                <div className="flex items-center justify-center gap-2 py-12 text-graphite">
+                  <Loader2 className="h-5 w-5 animate-spin text-[#C5A059]" />
+                  <span>Decifratura archivio da Cloudflare R2 in corso…</span>
+                </div>
+              ) : archiveViewer.error ? (
+                <p className="rounded-sm border border-red-200 bg-red-50 p-4 text-red-700">
+                  {archiveViewer.error}
+                </p>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-graphite">
+                      Totale record nel pacchetto: <strong>{archiveViewer.rows.length}</strong>
+                    </span>
+                    <input
+                      type="text"
+                      value={archiveViewerSearch}
+                      onChange={(e) => setArchiveViewerSearch(e.target.value)}
+                      placeholder="Filtra record (nome, SKU, azione, categoria, data)…"
+                      className="h-8 w-72 rounded-sm border border-[#E5E0D5] px-2.5 text-xs text-ink"
+                    />
+                  </div>
+
+                  {archiveViewer.dataset === "audit_log" ? (
+                    <div className="overflow-x-auto rounded-sm border border-[#E5E0D5]">
+                      <table className="w-full text-left text-[0.72rem]">
+                        <thead className="border-b border-[#E5E0D5] bg-[#F8F7F4] text-[0.6rem] font-bold uppercase text-graphite-soft">
+                          <tr>
+                            <th className="px-3 py-2">Data/Ora</th>
+                            <th className="px-3 py-2">Categoria</th>
+                            <th className="px-3 py-2">Azione</th>
+                            <th className="px-3 py-2">Operatore</th>
+                            <th className="px-3 py-2">Dettagli</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#F0ECE3]">
+                          {archiveViewer.rows
+                            .filter((r) =>
+                              !archiveViewerSearch.trim()
+                                ? true
+                                : JSON.stringify(r)
+                                    .toLowerCase()
+                                    .includes(archiveViewerSearch.trim().toLowerCase()),
+                            )
+                            .slice(0, 200)
+                            .map((r, i) => (
+                              <tr key={r.id || i} className="hover:bg-[#FAF8F4]">
+                                <td className="px-3 py-2 font-mono whitespace-nowrap">
+                                  {String(r.created_at || "").replace("T", " ").slice(0, 19)}
+                                </td>
+                                <td className="px-3 py-2 font-bold">{r.category}</td>
+                                <td className="px-3 py-2 font-mono">{r.action}</td>
+                                <td className="px-3 py-2">{r.operator}</td>
+                                <td className="px-3 py-2 font-mono text-[0.64rem] text-graphite max-w-md truncate">
+                                  {JSON.stringify(r.details || {})}
+                                </td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : archiveViewer.dataset === "abandoned_carts" ? (
+                    <div className="overflow-x-auto rounded-sm border border-[#E5E0D5]">
+                      <table className="w-full text-left text-[0.72rem]">
+                        <thead className="border-b border-[#E5E0D5] bg-[#F8F7F4] text-[0.6rem] font-bold uppercase text-graphite-soft">
+                          <tr>
+                            <th className="px-3 py-2">Ultima Attività</th>
+                            <th className="px-3 py-2">Contatto</th>
+                            <th className="px-3 py-2">Articoli</th>
+                            <th className="px-3 py-2 text-right">Totale</th>
+                            <th className="px-3 py-2">Stato</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#F0ECE3]">
+                          {archiveViewer.rows
+                            .filter((r) =>
+                              !archiveViewerSearch.trim()
+                                ? true
+                                : JSON.stringify(r)
+                                    .toLowerCase()
+                                    .includes(archiveViewerSearch.trim().toLowerCase()),
+                            )
+                            .slice(0, 200)
+                            .map((c, i) => (
+                              <tr key={c.id || i} className="hover:bg-[#FAF8F4]">
+                                <td className="px-3 py-2 font-mono whitespace-nowrap">
+                                  {String(c.last_activity_at || c.created_at || "").slice(0, 16).replace("T", " ")}
+                                </td>
+                                <td className="px-3 py-2">
+                                  {c.phone || c.email || String(c.visitor_id || "").slice(0, 14)}
+                                </td>
+                                <td className="px-3 py-2">
+                                  {(Array.isArray(c.items) ? c.items : [])
+                                    .map((it: any) => `${it?.product?.name || it?.name || "Articolo"} ×${it?.quantity || 1}`)
+                                    .join(", ") || "—"}
+                                </td>
+                                <td className="px-3 py-2 text-right font-mono font-semibold">
+                                  {formatPrice(Number(c.subtotal || 0))}
+                                </td>
+                                <td className="px-3 py-2 font-mono uppercase">{c.status}</td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : archiveViewer.dataset === "analytics_monthly" ? (
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                        {[
+                          { label: "Visitatori", val: archiveViewer.summary?.visitors ?? 0 },
+                          { label: "Sessioni", val: archiveViewer.summary?.sessions ?? 0 },
+                          { label: "Pagine Viste", val: archiveViewer.summary?.pageViews ?? 0 },
+                          { label: "Viste Prodotto", val: archiveViewer.summary?.productViews ?? 0 },
+                          { label: "Add to Cart", val: archiveViewer.summary?.addToCart ?? 0 },
+                        ].map((k) => (
+                          <div key={k.label} className="rounded-sm border border-[#E5E0D5] bg-[#FAF8F4] p-3">
+                            <span className="block text-[0.6rem] uppercase text-graphite-soft">{k.label}</span>
+                            <strong className="font-mono text-base text-ink">{k.val}</strong>
+                          </div>
+                        ))}
+                      </div>
+                      <pre className="max-h-80 overflow-auto rounded-sm border border-[#E5E0D5] bg-[#012236] p-3 font-mono text-[0.68rem] text-[#E6CD96]">
+                        {JSON.stringify(
+                          {
+                            summary: archiveViewer.summary,
+                            rows: archiveViewer.rows.slice(0, 60),
+                          },
+                          null,
+                          2,
+                        )}
+                      </pre>
+                    </div>
+                  ) : (
+                    <pre className="max-h-96 overflow-auto rounded-sm border border-[#E5E0D5] bg-[#012236] p-3 font-mono text-[0.68rem] text-[#E6CD96]">
+                      {JSON.stringify(
+                        archiveViewer.rows
+                          .filter((r) =>
+                            !archiveViewerSearch.trim()
+                              ? true
+                              : JSON.stringify(r)
+                                  .toLowerCase()
+                                  .includes(archiveViewerSearch.trim().toLowerCase()),
+                          )
+                          .slice(0, 150),
+                        null,
+                        2,
+                      )}
+                    </pre>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

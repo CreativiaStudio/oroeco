@@ -25,12 +25,14 @@ export async function GET(req: Request) {
     const supabase = getServiceSupabase();
     const url = new URL(req.url);
     const downloadId = url.searchParams.get("download");
+    const viewId = url.searchParams.get("view");
+    const targetId = downloadId || viewId;
 
-    if (downloadId) {
+    if (targetId) {
       const { data: rec, error: recErr } = await supabase
         .from("oroeco_cold_archives")
         .select("*")
-        .eq("id", downloadId)
+        .eq("id", targetId)
         .maybeSingle();
 
       if (recErr || !rec) {
@@ -49,6 +51,13 @@ export async function GET(req: Request) {
       }
 
       const decrypted = decryptArchivePayload(encryptedBuf);
+      if (viewId) {
+        return NextResponse.json(
+          { ok: true, archive: rec, data: decrypted },
+          { headers: { "Cache-Control": "no-store" } },
+        );
+      }
+
       const safeName = `oroeco-${rec.dataset}-${rec.period_key}.json`;
       return new NextResponse(JSON.stringify(decrypted, null, 2), {
         status: 200,
