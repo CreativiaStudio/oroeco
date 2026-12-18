@@ -19,23 +19,34 @@ import {
   Loader2,
   PackagePlus,
   Plus,
+  Receipt,
   RefreshCw,
   RotateCcw,
   Search,
   Send,
   ShieldCheck,
+  Trash2,
   Upload,
+  User,
 } from "lucide-react";
 import {
   buildForeignSelfInvoiceXml,
+  buildItalianInvoiceXml,
   computeForeignDeadline,
+  computeItalianInvoiceTotals,
   type ForeignSelfInvoiceDocType,
   type ForeignSelfInvoiceInput,
+  type ItalianCustomerKind,
+  type ItalianInvoiceDocType,
+  type ItalianInvoiceInput,
+  type ItalianInvoiceLine,
+  OROECO_CEDENTE,
   validateForeignSelfInvoice,
+  validateItalianInvoice,
 } from "@/lib/sdiProtocol";
 import { cn, formatPrice } from "@/lib/utils";
 
-type HubTab = "registry" | "foreign" | "suppliers" | "archive";
+type HubTab = "registry" | "italian" | "foreign" | "suppliers" | "archive";
 type DirectionFilter = "all" | "inbound" | "outbound" | "self";
 
 export interface SdiDocumentRow {
@@ -131,7 +142,7 @@ const YEAR_OPTIONS = [
   ...Array.from({ length: MAX_ARCHIVE_YEAR - 2020 + 1 }, (_, i) => String(MAX_ARCHIVE_YEAR - i)),
 ];
 
-const EMPTY_FOREIGN_FORM: ForeignSelfInvoiceInput & { isStorno: boolean } = {
+const EMPTY_FOREIGN_FORM: ForeignSelfInvoiceInput & { isStorno: boolean; causale: string } = {
   docType: "TD18",
   invoiceNumber: "41/RC",
   invoiceDate: new Date().toISOString().slice(0, 10),
@@ -139,7 +150,7 @@ const EMPTY_FOREIGN_FORM: ForeignSelfInvoiceInput & { isStorno: boolean } = {
   supplierCountry: "DE",
   supplierVat: "137917938",
   supplierAddress: "Saaruferstraße",
-  supplierPostalCode: "00000",
+  supplierPostalCode: "66693",
   supplierCity: "Mettlach",
   supplierRegime: "RF18",
   linkedInvoiceNumber: "",
@@ -150,6 +161,45 @@ const EMPTY_FOREIGN_FORM: ForeignSelfInvoiceInput & { isStorno: boolean } = {
   natura: "",
   allowZeroAmount: false,
   isStorno: false,
+  causale: "",
+};
+
+const EMPTY_ITALIAN_LINE: ItalianInvoiceLine = {
+  description: "",
+  quantity: 1,
+  unitPrice: 0,
+  vatRate: 22,
+  natura: "",
+};
+
+const EMPTY_ITALIAN_FORM: ItalianInvoiceInput = {
+  docType: "TD01",
+  invoiceNumber: "4",
+  invoiceDate: new Date().toISOString().slice(0, 10),
+  customerKind: "b2b",
+  ragioneSociale: "",
+  firstName: "",
+  lastName: "",
+  partitaIva: "",
+  codiceFiscale: "",
+  codiceDestinatario: "",
+  pec: "",
+  indirizzo: "",
+  cap: "",
+  comune: "",
+  provincia: "",
+  nazione: "IT",
+  splitPayment: false,
+  pricesIncludeVat: true,
+  lines: [{ ...EMPTY_ITALIAN_LINE }],
+  applyBollo: false,
+  causale: "",
+  linkedInvoiceNumber: "",
+  linkedInvoiceDate: "",
+  paymentConditions: "TP02",
+  paymentMethod: "MP08",
+  paymentDueDate: new Date().toISOString().slice(0, 10),
+  iban: OROECO_CEDENTE.iban,
 };
 
 function formatBytes(bytes: number): string {
@@ -205,8 +255,15 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
   const [stagingId, setStagingId] = useState<string | null>(null);
   const [bannerMsg, setBannerMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
 
+  // Form Fattura Italiana Standalone (TD01 / TD04 / TD24)
+  const [italianForm, setItalianForm] = useState<ItalianInvoiceInput>(EMPTY_ITALIAN_FORM);
+  const [itNumTouched, setItNumTouched] = useState(false);
+  const [showItalianXmlPreview, setShowItalianXmlPreview] = useState(false);
+  const [sendingItalian, setSendingItalian] = useState(false);
+
   // Form Autofattura Estera
   const [foreignForm, setForeignForm] = useState(EMPTY_FOREIGN_FORM);
+  const [rcNumTouched, setRcNumTouched] = useState(false);
   const [taxableInput, setTaxableInput] = useState("100.00");
   const [showXmlPreview, setShowXmlPreview] = useState(false);
   const [sendingForeign, setSendingForeign] = useState(false);
@@ -276,16 +333,18 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
     void loadSuppliers();
   }, [loadSuppliers]);
 
-  // Aggiorna numero progressivo /RC automatico quando cambia nextNumbers (solo se l'utente non ha già modificato)
+  // Aggiorna progressivi automatici (attiva e /RC) quando cambia nextNumbers
   useEffect(() => {
-    if (nextNumbers?.nextRcNumber) {
-      setForeignForm((prev) =>
-        prev.invoiceNumber === "41/RC" || prev.invoiceNumber === EMPTY_FOREIGN_FORM.invoiceNumber
-          ? { ...prev, invoiceNumber: nextNumbers.nextRcNumber }
-          : prev,
-      );
+    if (nextNumbers?.nextRcNumber && !rcNumTouched) {
+      setForeignForm((prev) => ({ ...prev, invoiceNumber: nextNumbers.nextRcNumber }));
     }
-  }, [nextNumbers?.nextRcNumber]);
+  }, [nextNumbers?.nextRcNumber, rcNumTouched]);
+
+  useEffect(() => {
+    if (nextNumbers?.nextActiveNumber && !itNumTouched) {
+      setItalianForm((prev) => ({ ...prev, invoiceNumber: nextNumbers.nextActiveNumber }));
+    }
+  }, [nextNumbers?.nextActiveNumber, itNumTouched]);
 
   const handleSyncSdi = async () => {
     setSyncing(true);
@@ -381,9 +440,141 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
       natura: "",
       allowZeroAmount: false,
       isStorno: true,
+      causale: `Storno / rettifica autofattura ${doc.invoice_number || ""}`.trim(),
     });
+    setRcNumTouched(false);
     setTaxableInput(estNet.toFixed(2));
     setActiveTab("foreign");
+  };
+
+  const italianTotals = useMemo(
+    () => computeItalianInvoiceTotals(italianForm),
+    [italianForm],
+  );
+
+  const italianValidation = useMemo(
+    () => validateItalianInvoice(italianForm),
+    [italianForm],
+  );
+
+  const italianXmlPreview = useMemo(() => {
+    if (!showItalianXmlPreview) return "";
+    return buildItalianInvoiceXml(italianForm);
+  }, [showItalianXmlPreview, italianForm]);
+
+  const handleItalianKindChange = (kind: ItalianCustomerKind) => {
+    setItalianForm((prev) => ({
+      ...prev,
+      customerKind: kind,
+      partitaIva: kind === "b2c" ? "" : prev.partitaIva,
+      codiceDestinatario:
+        kind === "b2c"
+          ? "0000000"
+          : kind === "pa"
+            ? prev.codiceDestinatario === "0000000"
+              ? ""
+              : prev.codiceDestinatario.slice(0, 6)
+            : prev.codiceDestinatario === "0000000"
+              ? ""
+              : prev.codiceDestinatario,
+      splitPayment: kind === "pa" ? prev.splitPayment : false,
+    }));
+  };
+
+  const handleItalianLineChange = (
+    idx: number,
+    patch: Partial<ItalianInvoiceLine>,
+  ) => {
+    setItalianForm((prev) => ({
+      ...prev,
+      lines: prev.lines.map((line, i) => {
+        if (i !== idx) return line;
+        const updated = { ...line, ...patch };
+        if (patch.vatRate !== undefined) {
+          updated.natura = patch.vatRate === 0 ? updated.natura || "N5" : "";
+        }
+        return updated;
+      }),
+    }));
+  };
+
+  const handleAddItalianLine = () => {
+    setItalianForm((prev) => ({
+      ...prev,
+      lines: [...prev.lines, { ...EMPTY_ITALIAN_LINE }],
+    }));
+  };
+
+  const handleRemoveItalianLine = (idx: number) => {
+    setItalianForm((prev) => ({
+      ...prev,
+      lines: prev.lines.length > 1 ? prev.lines.filter((_, i) => i !== idx) : prev.lines,
+    }));
+  };
+
+  const handleSubmitItalian = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!italianValidation.isValid) {
+      setBannerMsg({
+        tone: "err",
+        text: Object.values(italianValidation.errors)[0] || "Compila tutti i campi obbligatori.",
+      });
+      return;
+    }
+
+    setSendingItalian(true);
+    setBannerMsg(null);
+    try {
+      const xmlFatturaPA = buildItalianInvoiceXml(italianForm);
+      const counterpartyName =
+        italianForm.customerKind === "b2c"
+          ? `${italianForm.firstName || ""} ${italianForm.lastName || ""}`.trim()
+          : (italianForm.ragioneSociale || "").trim();
+      const counterpartyVat =
+        (italianForm.partitaIva || "").trim() || (italianForm.codiceFiscale || "").trim().toUpperCase();
+
+      const res = await fetch("/api/sdi/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          xmlFatturaPA,
+          invoiceNumber: italianForm.invoiceNumber.trim(),
+          invoiceDate: italianForm.invoiceDate,
+          docType: italianForm.docType,
+          counterpartyName,
+          counterpartyVat,
+          counterpartyCountry: (italianForm.nazione || "IT").toUpperCase(),
+          linkedDocNumber: italianForm.linkedInvoiceNumber?.trim() || undefined,
+          linkedDocDate: italianForm.linkedInvoiceDate?.trim() || undefined,
+          totalAmount: italianTotals.totalDocument,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        setBannerMsg({
+          tone: "err",
+          text: data?.error || "Trasmissione fattura italiana non riuscita.",
+        });
+        return;
+      }
+
+      setBannerMsg({
+        tone: "ok",
+        text: `Fattura ${italianForm.docType} n. ${italianForm.invoiceNumber} trasmessa in modalità ${data.mode === "prod" ? "PRODUZIONE" : "SANDBOX TEST"} (ID SDI ${data?.providerResponse?.sdi_identificativo || data?.providerResponse?.id}).`,
+      });
+      setItNumTouched(false);
+      setItalianForm({
+        ...EMPTY_ITALIAN_FORM,
+        invoiceDate: new Date().toISOString().slice(0, 10),
+        paymentDueDate: new Date().toISOString().slice(0, 10),
+      });
+      setShowItalianXmlPreview(false);
+      await loadSdiStatus();
+      setActiveTab("registry");
+      setDirFilter("outbound");
+    } finally {
+      setSendingItalian(false);
+    }
   };
 
   const computedForeignInput: ForeignSelfInvoiceInput = useMemo(() => {
@@ -471,6 +662,15 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
         text: `Autofattura ${computedForeignInput.docType} n. ${computedForeignInput.invoiceNumber} trasmessa in modalità ${data.mode === "prod" ? "PRODUZIONE" : "SANDBOX TEST"} (ID SDI ${data?.providerResponse?.sdi_identificativo || data?.providerResponse?.id}).`,
       });
       setForeignPdf(null);
+      setRcNumTouched(false);
+      setForeignForm((prev) => ({
+        ...prev,
+        linkedInvoiceNumber: "",
+        causale: "",
+        isStorno: false,
+      }));
+      setTaxableInput("0.00");
+      setShowXmlPreview(false);
       await loadSdiStatus();
       setActiveTab("registry");
       setDirFilter("self");
@@ -604,6 +804,11 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
               id: "registry",
               label: `Registro Fatture (${stats.totalAll})`,
               icon: FileText,
+            },
+            {
+              id: "italian",
+              label: "Nuova Fattura IT (TD01 / TD04)",
+              icon: Receipt,
             },
             {
               id: "foreign",
@@ -912,7 +1117,650 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
       )}
 
       {/* ================================================================
-          TAB 2 — NUOVA AUTOFATTURA ESTERA (TD18 / TD17 / TD19)
+          TAB 2 — NUOVA FATTURA ITALIANA (TD01 / TD04 / TD24)
+          ================================================================ */}
+      {activeTab === "italian" && (
+        <form onSubmit={handleSubmitItalian} className="p-5 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[#E5E0D5] bg-[#F8F7F4] p-4">
+            <div>
+              <p className="text-[0.65rem] font-bold uppercase tracking-[0.16em] text-[#012236]">
+                1. Tipo Destinatario (FatturaPA v1.2)
+              </p>
+              <p className="text-[0.7rem] text-graphite-soft">
+                B2B Azienda (FPR12), Privato B2C con Nome/Cognome + CF, oppure Ente Pubblico (FPA12)
+              </p>
+            </div>
+            <div className="inline-flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: "b2b", label: "Azienda / P.IVA (B2B)", icon: Building2 },
+                  { id: "b2c", label: "Privato / CF (B2C)", icon: User },
+                  { id: "pa", label: "Pubblica Amm. (PA)", icon: Landmark },
+                ] as const
+              ).map((k) => {
+                const Icon = k.icon;
+                const active = italianForm.customerKind === k.id;
+                return (
+                  <button
+                    key={k.id}
+                    type="button"
+                    onClick={() => handleItalianKindChange(k.id)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-sm border px-3 py-2 text-xs font-semibold transition",
+                      active
+                        ? "border-[#012236] bg-[#012236] text-[#C5A059]"
+                        : "border-[#E5E0D5] bg-white text-ink hover:border-[#C5A059]",
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {k.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Documento & Riferimento TD04 */}
+          <div className="grid gap-4 md:grid-cols-4">
+            <label className="block">
+              <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                Tipo Documento SDI
+              </span>
+              <select
+                value={italianForm.docType}
+                onChange={(e) =>
+                  setItalianForm((p) => ({
+                    ...p,
+                    docType: e.target.value as ItalianInvoiceDocType,
+                  }))
+                }
+                className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 text-xs font-semibold text-ink"
+              >
+                <option value="TD01">TD01 — Fattura Immediata</option>
+                <option value="TD04">TD04 — Nota di Credito</option>
+                <option value="TD24">TD24 — Fattura Differita</option>
+              </select>
+            </label>
+
+            <label className="block">
+              <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                Numero Fattura *
+              </span>
+              <input
+                type="text"
+                value={italianForm.invoiceNumber}
+                onChange={(e) => {
+                  setItNumTouched(true);
+                  setItalianForm((p) => ({ ...p, invoiceNumber: e.target.value }));
+                }}
+                placeholder="4"
+                className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 font-mono text-sm font-bold text-ink"
+              />
+            </label>
+
+            <label className="block">
+              <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                Data Emissione *
+              </span>
+              <input
+                type="date"
+                value={italianForm.invoiceDate}
+                onChange={(e) =>
+                  setItalianForm((p) => ({
+                    ...p,
+                    invoiceDate: e.target.value,
+                    paymentDueDate: p.paymentDueDate || e.target.value,
+                  }))
+                }
+                className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 font-mono text-xs text-ink"
+              />
+            </label>
+
+            <label className="block">
+              <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                Causale (opz.)
+              </span>
+              <input
+                type="text"
+                value={italianForm.causale || ""}
+                onChange={(e) =>
+                  setItalianForm((p) => ({ ...p, causale: e.target.value }))
+                }
+                placeholder="Es. Vendita / Riparazione"
+                className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 text-xs text-ink"
+              />
+            </label>
+
+            {italianForm.docType === "TD04" && (
+              <>
+                <label className="block md:col-span-2">
+                  <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                    N. Fattura da stornare (opz. DatiFattureCollegate)
+                  </span>
+                  <input
+                    type="text"
+                    value={italianForm.linkedInvoiceNumber || ""}
+                    onChange={(e) =>
+                      setItalianForm((p) => ({ ...p, linkedInvoiceNumber: e.target.value }))
+                    }
+                    placeholder="es. 3"
+                    className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 font-mono text-xs text-ink"
+                  />
+                </label>
+                <label className="block md:col-span-2">
+                  <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                    Data Fattura originale
+                  </span>
+                  <input
+                    type="date"
+                    value={italianForm.linkedInvoiceDate || ""}
+                    onChange={(e) =>
+                      setItalianForm((p) => ({ ...p, linkedInvoiceDate: e.target.value }))
+                    }
+                    className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 font-mono text-xs text-ink"
+                  />
+                </label>
+              </>
+            )}
+          </div>
+
+          {/* Anagrafica Cliente */}
+          <div className="rounded-sm border border-[#E5E0D5] p-4 space-y-4">
+            <p className="text-[0.65rem] font-bold uppercase tracking-[0.16em] text-[#012236]">
+              2. Dati Anagrafici e Indirizzo Cliente
+            </p>
+            <div className="grid gap-3 md:grid-cols-3">
+              {italianForm.customerKind === "b2c" ? (
+                <>
+                  <label className="block">
+                    <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                      Nome *
+                    </span>
+                    <input
+                      type="text"
+                      value={italianForm.firstName || ""}
+                      onChange={(e) =>
+                        setItalianForm((p) => ({ ...p, firstName: e.target.value }))
+                      }
+                      placeholder="Mario"
+                      className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 text-xs text-ink"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                      Cognome *
+                    </span>
+                    <input
+                      type="text"
+                      value={italianForm.lastName || ""}
+                      onChange={(e) =>
+                        setItalianForm((p) => ({ ...p, lastName: e.target.value }))
+                      }
+                      placeholder="Rossi"
+                      className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 text-xs text-ink"
+                    />
+                  </label>
+                </>
+              ) : (
+                <label className="block md:col-span-2">
+                  <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                    {italianForm.customerKind === "pa"
+                      ? "Denominazione Ente PA *"
+                      : "Ragione Sociale *"}
+                  </span>
+                  <input
+                    type="text"
+                    value={italianForm.ragioneSociale || ""}
+                    onChange={(e) =>
+                      setItalianForm((p) => ({ ...p, ragioneSociale: e.target.value }))
+                    }
+                    placeholder="Es. Azienda Cliente S.r.l."
+                    className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 text-xs font-medium text-ink"
+                  />
+                </label>
+              )}
+
+              <label className="block">
+                <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                  Codice Fiscale {italianForm.customerKind === "b2c" ? "*" : "(Opz. / PA)"}
+                </span>
+                <input
+                  type="text"
+                  maxLength={16}
+                  value={italianForm.codiceFiscale || ""}
+                  onChange={(e) =>
+                    setItalianForm((p) => ({
+                      ...p,
+                      codiceFiscale: e.target.value.toUpperCase(),
+                    }))
+                  }
+                  placeholder="RSSMRA80A01H703S"
+                  className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 font-mono text-xs uppercase text-ink"
+                />
+              </label>
+
+              {italianForm.customerKind !== "b2c" && (
+                <label className="block">
+                  <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                    Partita IVA (11 cifre) {italianForm.customerKind === "b2b" ? "*" : ""}
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={11}
+                    value={italianForm.partitaIva || ""}
+                    onChange={(e) =>
+                      setItalianForm((p) => ({
+                        ...p,
+                        partitaIva: e.target.value.replace(/\D/g, ""),
+                      }))
+                    }
+                    placeholder="01234567890"
+                    className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 font-mono text-xs text-ink"
+                  />
+                </label>
+              )}
+
+              <label className="block">
+                <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                  {italianForm.customerKind === "pa"
+                    ? "Codice Univoco Ufficio PA (6 ch) *"
+                    : "Codice Destinatario SDI (7 ch)"}
+                </span>
+                <input
+                  type="text"
+                  maxLength={italianForm.customerKind === "pa" ? 6 : 7}
+                  disabled={italianForm.customerKind === "b2c"}
+                  value={italianForm.codiceDestinatario}
+                  onChange={(e) =>
+                    setItalianForm((p) => ({
+                      ...p,
+                      codiceDestinatario: e.target.value.toUpperCase(),
+                    }))
+                  }
+                  placeholder={italianForm.customerKind === "pa" ? "UFB234" : "0000000"}
+                  className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 font-mono text-xs uppercase text-ink disabled:bg-[#F8F7F4]"
+                />
+              </label>
+
+              {italianForm.customerKind !== "pa" && (
+                <label className="block">
+                  <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                    PEC Destinatario (se SDI 0000000)
+                  </span>
+                  <input
+                    type="email"
+                    value={italianForm.pec || ""}
+                    onChange={(e) =>
+                      setItalianForm((p) => ({ ...p, pec: e.target.value }))
+                    }
+                    placeholder="cliente@pec.it"
+                    className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 text-xs text-ink"
+                  />
+                </label>
+              )}
+
+              {italianForm.customerKind === "pa" && (
+                <label className="flex items-center gap-2 pt-5 text-xs font-semibold text-ink">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(italianForm.splitPayment)}
+                    onChange={(e) =>
+                      setItalianForm((p) => ({ ...p, splitPayment: e.target.checked }))
+                    }
+                  />
+                  Scissione Pagamenti PA (Split Payment &lt;S&gt;)
+                </label>
+              )}
+
+              <label className="block md:col-span-2">
+                <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                  Indirizzo e Civico *
+                </span>
+                <input
+                  type="text"
+                  value={italianForm.indirizzo}
+                  onChange={(e) =>
+                    setItalianForm((p) => ({ ...p, indirizzo: e.target.value }))
+                  }
+                  placeholder="Via Roma, 10"
+                  className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 text-xs text-ink"
+                />
+              </label>
+
+              <div className="grid grid-cols-4 gap-2">
+                <label className="block">
+                  <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                    CAP *
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={5}
+                    value={italianForm.cap}
+                    onChange={(e) =>
+                      setItalianForm((p) => ({ ...p, cap: e.target.value.replace(/\D/g, "") }))
+                    }
+                    placeholder="84010"
+                    className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-2.5 font-mono text-xs text-ink"
+                  />
+                </label>
+                <label className="block col-span-2">
+                  <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                    Comune *
+                  </span>
+                  <input
+                    type="text"
+                    value={italianForm.comune}
+                    onChange={(e) =>
+                      setItalianForm((p) => ({ ...p, comune: e.target.value }))
+                    }
+                    placeholder="San Marzano sul Sarno"
+                    className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-2.5 text-xs text-ink"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                    Prov. *
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={2}
+                    value={italianForm.provincia}
+                    onChange={(e) =>
+                      setItalianForm((p) => ({ ...p, provincia: e.target.value.toUpperCase() }))
+                    }
+                    placeholder="SA"
+                    className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-2 text-center font-mono text-xs uppercase text-ink"
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* Righe Beni & Servizi */}
+          <div className="rounded-sm border border-[#E5E0D5] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[0.65rem] font-bold uppercase tracking-[0.16em] text-[#012236]">
+                3. Righe Articoli / Prestazioni
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-1.5 text-xs font-medium text-ink">
+                  <input
+                    type="checkbox"
+                    checked={italianForm.pricesIncludeVat}
+                    onChange={(e) =>
+                      setItalianForm((p) => ({ ...p, pricesIncludeVat: e.target.checked }))
+                    }
+                  />
+                  Prezzi inseriti IVA inclusa (scorporo automatico)
+                </label>
+                <button
+                  type="button"
+                  onClick={handleAddItalianLine}
+                  className="inline-flex items-center gap-1 rounded-sm border border-[#E5E0D5] bg-[#FAF8F4] px-2.5 py-1 text-xs font-semibold text-ink hover:border-[#C5A059]"
+                >
+                  <Plus className="h-3.5 w-3.5 text-[#C5A059]" />
+                  Aggiungi Riga
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {italianForm.lines.map((line, idx) => (
+                <div
+                  key={idx}
+                  className="grid gap-2 rounded-sm border border-[#E5E0D5] bg-[#FAF8F4] p-2.5 md:grid-cols-12 items-end"
+                >
+                  <label className="block md:col-span-5">
+                    <span className="mb-0.5 block text-[0.6rem] font-bold uppercase text-graphite-soft">
+                      Descrizione *
+                    </span>
+                    <input
+                      type="text"
+                      value={line.description}
+                      onChange={(e) =>
+                        handleItalianLineChange(idx, { description: e.target.value })
+                      }
+                      placeholder="Es. Bracciale Oro 18kt / Statua Lladrò"
+                      className="h-9 w-full rounded-sm border border-[#E5E0D5] bg-white px-2.5 text-xs text-ink"
+                    />
+                  </label>
+                  <label className="block md:col-span-1">
+                    <span className="mb-0.5 block text-[0.6rem] font-bold uppercase text-graphite-soft">
+                      Q.tà
+                    </span>
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="1"
+                      value={line.quantity}
+                      onChange={(e) =>
+                        handleItalianLineChange(idx, {
+                          quantity: Math.max(0.01, Number(e.target.value) || 1),
+                        })
+                      }
+                      className="h-9 w-full rounded-sm border border-[#E5E0D5] bg-white px-2 font-mono text-xs text-ink"
+                    />
+                  </label>
+                  <label className="block md:col-span-2">
+                    <span className="mb-0.5 block text-[0.6rem] font-bold uppercase text-graphite-soft">
+                      {italianForm.pricesIncludeVat ? "Prezzo Lordo (€)" : "Imponibile (€)"}
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={line.unitPrice}
+                      onChange={(e) =>
+                        handleItalianLineChange(idx, {
+                          unitPrice: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                      className="h-9 w-full rounded-sm border border-[#E5E0D5] bg-white px-2.5 font-mono text-xs font-semibold text-ink"
+                    />
+                  </label>
+                  <label className="block md:col-span-2">
+                    <span className="mb-0.5 block text-[0.6rem] font-bold uppercase text-graphite-soft">
+                      IVA %
+                    </span>
+                    <select
+                      value={line.vatRate}
+                      onChange={(e) =>
+                        handleItalianLineChange(idx, { vatRate: Number(e.target.value) })
+                      }
+                      className="h-9 w-full rounded-sm border border-[#E5E0D5] bg-white px-2 text-xs font-semibold text-ink"
+                    >
+                      <option value={22}>22% Ordinaria</option>
+                      <option value={10}>10% Ridotta</option>
+                      <option value={4}>4% Minima</option>
+                      <option value={0}>0% Esente / Margine</option>
+                    </select>
+                  </label>
+                  <div className="md:col-span-2 flex items-end gap-1.5">
+                    {line.vatRate === 0 ? (
+                      <select
+                        value={line.natura || "N5"}
+                        onChange={(e) =>
+                          handleItalianLineChange(idx, { natura: e.target.value })
+                        }
+                        className="h-9 flex-1 rounded-sm border border-[#E5E0D5] bg-white px-2 text-[0.7rem] font-semibold text-ink"
+                      >
+                        <option value="N5">N5 — Margine / Oro usato</option>
+                        <option value="N4">N4 — Esente</option>
+                        <option value="N2.2">N2.2 — Non sogg.</option>
+                        <option value="N3.1">N3.1 — Esportaz.</option>
+                        <option value="N1">N1 — Escl. art. 15</option>
+                      </select>
+                    ) : (
+                      <span className="h-9 flex-1 flex items-center justify-end font-mono text-xs text-graphite">
+                        Netto: {formatPrice(italianTotals.lines[idx]?.netTotal ?? 0)}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={italianForm.lines.length <= 1}
+                      onClick={() => handleRemoveItalianLine(idx)}
+                      className="grid h-9 w-9 shrink-0 place-items-center rounded-sm border border-[#E5E0D5] bg-white text-graphite hover:text-red-700 disabled:opacity-30"
+                      title="Rimuovi riga"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Pagamento + Bollo + Totali */}
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="rounded-sm border border-[#E5E0D5] bg-[#FAF8F4] p-4 space-y-3 text-xs">
+              <p className="text-[0.65rem] font-bold uppercase tracking-[0.16em] text-[#012236]">
+                4. Pagamento e Bollo Virtuale
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block">
+                  <span className="mb-1 block text-[0.6rem] font-bold uppercase text-graphite-soft">
+                    Modalità Pagamento
+                  </span>
+                  <select
+                    value={italianForm.paymentMethod}
+                    onChange={(e) =>
+                      setItalianForm((p) => ({
+                        ...p,
+                        paymentMethod: e.target.value as ItalianInvoiceInput["paymentMethod"],
+                      }))
+                    }
+                    className="h-9 w-full rounded-sm border border-[#E5E0D5] bg-white px-2 text-xs font-semibold text-ink"
+                  >
+                    <option value="MP08">MP08 — Carta / POS</option>
+                    <option value="MP05">MP05 — Bonifico Bancario</option>
+                    <option value="MP01">MP01 — Contanti</option>
+                    <option value="MP02">MP02 — Assegno</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[0.6rem] font-bold uppercase text-graphite-soft">
+                    Scadenza Pagamento
+                  </span>
+                  <input
+                    type="date"
+                    value={italianForm.paymentDueDate || italianForm.invoiceDate}
+                    onChange={(e) =>
+                      setItalianForm((p) => ({ ...p, paymentDueDate: e.target.value }))
+                    }
+                    className="h-9 w-full rounded-sm border border-[#E5E0D5] bg-white px-2 font-mono text-xs text-ink"
+                  />
+                </label>
+              </div>
+              {italianForm.paymentMethod === "MP05" && (
+                <label className="block">
+                  <span className="mb-1 block text-[0.6rem] font-bold uppercase text-graphite-soft">
+                    IBAN Beneficiario Oro&amp;Co
+                  </span>
+                  <input
+                    type="text"
+                    value={italianForm.iban || OROECO_CEDENTE.iban}
+                    onChange={(e) =>
+                      setItalianForm((p) => ({ ...p, iban: e.target.value.toUpperCase() }))
+                    }
+                    className="h-9 w-full rounded-sm border border-[#E5E0D5] bg-white px-2.5 font-mono text-xs uppercase text-ink"
+                  />
+                </label>
+              )}
+              <label className="flex items-center gap-2 pt-1 font-medium text-ink">
+                <input
+                  type="checkbox"
+                  checked={Boolean(italianForm.applyBollo)}
+                  onChange={(e) =>
+                    setItalianForm((p) => ({ ...p, applyBollo: e.target.checked }))
+                  }
+                />
+                Applica Marca da Bollo virtuale 2,00 € (obbligatoria sopra 77,47 € esenti/margine)
+              </label>
+            </div>
+
+            <div className="rounded-sm border border-[#E5E0D5] bg-[#F8F7F4] p-4 flex flex-col justify-between">
+              <div className="grid grid-cols-3 gap-2 text-xs">
+                <div>
+                  <span className="block text-[0.6rem] uppercase tracking-wider text-graphite-soft">
+                    Imponibile Netto
+                  </span>
+                  <strong className="font-mono text-sm text-ink">
+                    {formatPrice(italianTotals.totalTaxable)}
+                  </strong>
+                </div>
+                <div>
+                  <span className="block text-[0.6rem] uppercase tracking-wider text-graphite-soft">
+                    IVA Totale
+                  </span>
+                  <strong className="font-mono text-sm text-ink">
+                    {formatPrice(italianTotals.totalVat)}
+                  </strong>
+                </div>
+                <div>
+                  <span className="block text-[0.6rem] uppercase tracking-wider text-graphite-soft">
+                    Totale Documento
+                  </span>
+                  <strong className="font-mono text-base font-bold text-[#012236]">
+                    {formatPrice(italianTotals.totalDocument)}
+                  </strong>
+                </div>
+              </div>
+              {italianForm.applyBollo && (
+                <p className="mt-1 text-[0.68rem] text-graphite">
+                  Bollo virtuale dichiarato in XML: <strong>2,00 €</strong>
+                </p>
+              )}
+              {!italianValidation.isValid && (
+                <p className="mt-2 text-[0.7rem] font-semibold text-red-700">
+                  {Object.values(italianValidation.errors)[0]}
+                </p>
+              )}
+              {italianValidation.warnings.map((w) => (
+                <p key={w} className="mt-1 text-[0.7rem] font-medium text-amber-800">
+                  {w}
+                </p>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#E5E0D5]">
+            <button
+              type="button"
+              onClick={() => setShowItalianXmlPreview((v) => !v)}
+              className="inline-flex items-center gap-2 rounded-sm border border-[#E5E0D5] bg-white px-4 py-2.5 text-xs font-semibold text-ink hover:bg-[#F8F7F4]"
+            >
+              <Code className="h-4 w-4 text-[#C5A059]" />
+              {showItalianXmlPreview
+                ? "Nascondi Anteprima XML"
+                : `Anteprima XML (${italianForm.customerKind === "pa" ? "FPA12" : "FPR12"})`}
+            </button>
+
+            <button
+              type="submit"
+              disabled={sendingItalian || !italianValidation.isValid}
+              className="inline-flex items-center gap-2 rounded-sm bg-[#012236] px-6 py-2.5 text-xs font-bold uppercase tracking-wider text-[#C5A059] transition hover:bg-[#023351] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {sendingItalian ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="h-4 w-4" />
+              )}
+              {sendingItalian
+                ? "Trasmissione in corso…"
+                : `Trasmetti ${italianForm.docType} allo SDI`}
+            </button>
+          </div>
+
+          {showItalianXmlPreview && (
+            <pre className="max-h-72 overflow-auto rounded-sm bg-[#012236] p-4 font-mono text-[0.7rem] leading-relaxed text-[#E6CD96]">
+              {italianXmlPreview}
+            </pre>
+          )}
+        </form>
+      )}
+
+      {/* ================================================================
+          TAB 3 — NUOVA AUTOFATTURA ESTERA (TD18 / TD17 / TD19)
           ================================================================ */}
       {activeTab === "foreign" && (
         <form onSubmit={handleSubmitForeign} className="p-5 space-y-5">
@@ -987,9 +1835,10 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
               <input
                 type="text"
                 value={foreignForm.invoiceNumber}
-                onChange={(e) =>
-                  setForeignForm((p) => ({ ...p, invoiceNumber: e.target.value.toUpperCase() }))
-                }
+                onChange={(e) => {
+                  setRcNumTouched(true);
+                  setForeignForm((p) => ({ ...p, invoiceNumber: e.target.value.toUpperCase() }));
+                }}
                 placeholder="41/RC"
                 className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 font-mono text-sm font-bold text-ink"
               />
@@ -1058,6 +1907,68 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
                 />
               </label>
             </div>
+
+            <label className="block">
+              <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                Indirizzo Sede Fornitore Estero
+              </span>
+              <input
+                type="text"
+                value={foreignForm.supplierAddress || ""}
+                onChange={(e) =>
+                  setForeignForm((p) => ({ ...p, supplierAddress: e.target.value }))
+                }
+                placeholder="es. Saaruferstraße"
+                className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 text-xs text-ink"
+              />
+            </label>
+
+            <div className="grid grid-cols-3 gap-2">
+              <label className="block">
+                <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                  CAP Estero
+                </span>
+                <input
+                  type="text"
+                  maxLength={10}
+                  value={foreignForm.supplierPostalCode || ""}
+                  onChange={(e) =>
+                    setForeignForm((p) => ({ ...p, supplierPostalCode: e.target.value }))
+                  }
+                  placeholder="66693"
+                  className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-2.5 font-mono text-xs text-ink"
+                />
+              </label>
+              <label className="block col-span-2">
+                <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                  Città / Località Estera
+                </span>
+                <input
+                  type="text"
+                  value={foreignForm.supplierCity || ""}
+                  onChange={(e) =>
+                    setForeignForm((p) => ({ ...p, supplierCity: e.target.value }))
+                  }
+                  placeholder="es. Mettlach"
+                  className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 text-xs text-ink"
+                />
+              </label>
+            </div>
+
+            <label className="block">
+              <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                Causale (opz.)
+              </span>
+              <input
+                type="text"
+                value={foreignForm.causale || ""}
+                onChange={(e) =>
+                  setForeignForm((p) => ({ ...p, causale: e.target.value }))
+                }
+                placeholder="es. Integrazione / Nota credito effettiva"
+                className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-3 text-xs text-ink"
+              />
+            </label>
 
             <label className="block">
               <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
@@ -1152,9 +2063,14 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
                 </span>
                 <select
                   value={foreignForm.vatRate}
-                  onChange={(e) =>
-                    setForeignForm((p) => ({ ...p, vatRate: Number(e.target.value) }))
-                  }
+                  onChange={(e) => {
+                    const rate = Number(e.target.value);
+                    setForeignForm((p) => ({
+                      ...p,
+                      vatRate: rate,
+                      natura: rate === 0 ? p.natura || "N3.6" : "",
+                    }));
+                  }}
                   className="h-10 w-full rounded-sm border border-[#E5E0D5] bg-white px-2 text-xs font-semibold text-ink"
                 >
                   <option value={22}>22% Ordinaria</option>

@@ -54,6 +54,7 @@ export async function POST(req: Request) {
     vatRate: Number(body.vatRate ?? 22),
     natura: typeof body.natura === "string" ? body.natura.trim().toUpperCase() : undefined,
     allowZeroAmount: Boolean(body.allowZeroAmount),
+    causale: typeof body.causale === "string" && body.causale.trim() ? body.causale.trim() : undefined,
   };
 
   const validation = validateForeignSelfInvoice(input);

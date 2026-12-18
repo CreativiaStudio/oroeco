@@ -55,6 +55,11 @@ export function SdiInvoiceModal({
 }: SdiInvoiceModalProps) {
   const [customer, setCustomer] = useState<SdiCustomerData>(initialCustomer);
   const [customInvoiceNumber, setCustomInvoiceNumber] = useState("");
+  const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [paymentMethodCode, setPaymentMethodCode] = useState<"MP08" | "MP05" | "MP01">(() =>
+    ticket.paymentMethod === "card" ? "MP08" : "MP01",
+  );
+  const [causale, setCausale] = useState("");
   const [errors, setErrors] = useState<SdiValidationErrors>({});
   const [viewTab, setViewTab] = useState<"form" | "xml">("form");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -64,6 +69,8 @@ export function SdiInvoiceModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    setInvoiceDate(new Date().toISOString().slice(0, 10));
+    setPaymentMethodCode(ticket.paymentMethod === "card" ? "MP08" : "MP01");
     let cancelled = false;
     fetch("/api/sdi/status?limit=1", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
@@ -71,7 +78,7 @@ export function SdiInvoiceModal({
         if (cancelled) return;
         const nextNum = data?.nextNumbers?.nextActiveNumber;
         if (typeof nextNum === "string" && nextNum.trim()) {
-          setCustomInvoiceNumber((prev) => prev || nextNum.trim());
+          setCustomInvoiceNumber(nextNum.trim());
         }
       })
       .catch(() => {
@@ -80,11 +87,15 @@ export function SdiInvoiceModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen]);
+  }, [isOpen, ticket.paymentMethod]);
 
   const sdiPayload = useMemo(() => {
-    return generateSdiPayload(customer, ticket, operator, customInvoiceNumber || undefined);
-  }, [customer, ticket, operator, customInvoiceNumber]);
+    return generateSdiPayload(customer, ticket, operator, customInvoiceNumber || undefined, {
+      paymentMethodCode,
+      causale,
+      invoiceDateISO: invoiceDate,
+    });
+  }, [customer, ticket, operator, customInvoiceNumber, paymentMethodCode, causale, invoiceDate]);
 
   if (!isOpen) return null;
 
@@ -92,7 +103,13 @@ export function SdiInvoiceModal({
     setCustomer((prev) => ({
       ...prev,
       customerType: type,
-      codiceDestinatario: type === "b2c" ? "0000000" : prev.codiceDestinatario === "0000000" ? "" : prev.codiceDestinatario,
+      partitaIva: type === "b2c" ? "" : prev.partitaIva,
+      codiceDestinatario:
+        type === "b2c"
+          ? "0000000"
+          : prev.codiceDestinatario === "0000000"
+            ? ""
+            : prev.codiceDestinatario,
     }));
     setErrors({});
   };
@@ -108,8 +125,7 @@ export function SdiInvoiceModal({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitInvoice = async () => {
     const validation = validateSdiCustomer(customer);
     if (!validation.isValid) {
       setErrors(validation.errors);
@@ -126,6 +142,7 @@ export function SdiInvoiceModal({
         body: JSON.stringify({
           xmlFatturaPA: sdiPayload.xmlFatturaPA,
           invoiceNumber: sdiPayload.invoiceNumber,
+          invoiceDate,
           docType: "TD01",
           counterpartyName: customer.ragioneSociale.trim(),
           counterpartyVat: customer.partitaIva.trim() || customer.codiceFiscale.trim(),
@@ -155,11 +172,18 @@ export function SdiInvoiceModal({
         setSuccessDocId(null);
         setSentMode(null);
         setCustomer(initialCustomer);
+        setCustomInvoiceNumber("");
+        setCausale("");
       }, 1000);
     } catch {
       setSubmitError("Errore di rete nella comunicazione con il server SDI.");
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitInvoice();
   };
 
   return (
@@ -261,6 +285,61 @@ export function SdiInvoiceModal({
 
           {viewTab === "form" ? (
             <form id="sdi-form" onSubmit={handleSubmit} className="space-y-5">
+              {/* Dati Documento & Pagamento */}
+              <div className="grid gap-3 rounded-sm border border-line bg-pearl p-3.5 sm:grid-cols-4">
+                <div>
+                  <label className="block text-[0.62rem] font-bold uppercase tracking-wider text-graphite">
+                    N. Fattura *
+                  </label>
+                  <input
+                    type="text"
+                    value={customInvoiceNumber}
+                    onChange={(e) => setCustomInvoiceNumber(e.target.value)}
+                    placeholder="4"
+                    className="mt-1 h-10 w-full rounded-sm border border-line bg-white px-2.5 font-mono text-sm font-bold text-ink outline-none focus:border-gold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[0.62rem] font-bold uppercase tracking-wider text-graphite">
+                    Data Fattura *
+                  </label>
+                  <input
+                    type="date"
+                    value={invoiceDate}
+                    onChange={(e) => setInvoiceDate(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-sm border border-line bg-white px-2.5 font-mono text-xs text-ink outline-none focus:border-gold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[0.62rem] font-bold uppercase tracking-wider text-graphite">
+                    Pagamento
+                  </label>
+                  <select
+                    value={paymentMethodCode}
+                    onChange={(e) =>
+                      setPaymentMethodCode(e.target.value as "MP08" | "MP05" | "MP01")
+                    }
+                    className="mt-1 h-10 w-full rounded-sm border border-line bg-white px-2 text-xs font-semibold text-ink outline-none focus:border-gold"
+                  >
+                    <option value="MP08">MP08 — Carta / POS</option>
+                    <option value="MP05">MP05 — Bonifico (+ IBAN)</option>
+                    <option value="MP01">MP01 — Contanti</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[0.62rem] font-bold uppercase tracking-wider text-graphite">
+                    Causale (opz.)
+                  </label>
+                  <input
+                    type="text"
+                    value={causale}
+                    onChange={(e) => setCausale(e.target.value)}
+                    placeholder="Es. Vendita al dettaglio"
+                    className="mt-1 h-10 w-full rounded-sm border border-line bg-white px-2.5 text-xs text-ink outline-none focus:border-gold"
+                  />
+                </div>
+              </div>
+
               <div className="grid gap-4 sm:grid-cols-2">
                 {/* Ragione Sociale / Nome */}
                 <div className="sm:col-span-2">
@@ -389,6 +468,14 @@ export function SdiInvoiceModal({
                       <AlertTriangle className="h-3 w-3" /> {errors.pec}
                     </p>
                   )}
+                  {customer.customerType === "b2b" &&
+                    customer.codiceDestinatario.trim() &&
+                    customer.codiceDestinatario.trim() !== "0000000" &&
+                    customer.pec.trim() && (
+                      <p className="mt-1 text-[0.68rem] text-amber-700 font-medium">
+                        Regola SDI 00426: avendo inserito il Codice Destinatario, nell&apos;XML verrà inviato solo il Codice SDI (la PEC resta ignorata).
+                      </p>
+                    )}
                 </div>
 
                 {/* Indirizzo */}
@@ -552,8 +639,8 @@ export function SdiInvoiceModal({
             ) : null}
 
             <button
-              type="submit"
-              form="sdi-form"
+              type="button"
+              onClick={submitInvoice}
               disabled={isSubmitting}
               className="inline-flex h-12 items-center justify-center gap-2 rounded-sm bg-navy px-6 text-xs font-bold uppercase tracking-[0.16em] text-white shadow-sm transition-all hover:bg-gold hover:text-ink disabled:opacity-60"
             >

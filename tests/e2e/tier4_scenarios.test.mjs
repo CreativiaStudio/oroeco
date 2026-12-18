@@ -581,7 +581,15 @@ registerSuite("Tier 4 — S2: High-Ticket Corporate SDI Invoice (Carmela)", asyn
     expect(xml).toContain("Pastificio De Matteis S.r.l.");
     expect(xml).toContain("<IdCodice>01234567890</IdCodice>");
     expect(xml).toContain("<CodiceDestinatario>M5UXCR1</CodiceDestinatario>");
-    expect(xml).toContain("<PECDestinatario>amministrazione@pec.dematteis.it</PECDestinatario>");
+    // Regola SDI 00426: PECDestinatario va omessa se CodiceDestinatario !== "0000000"
+    expect(xml.includes("<PECDestinatario>")).toBeFalsy();
+    const pecXml = sdiProtocol.buildFatturaPaXml(
+      payload.invoiceNumber,
+      payload.date,
+      { ...customer, codiceDestinatario: "0000000" },
+      ticket,
+    );
+    expect(pecXml).toContain("<PECDestinatario>amministrazione@pec.dematteis.it</PECDestinatario>");
     expect(xml).toContain("<Comune>Pagani</Comune>");
     // Line item: quantity 2, net unit 409.0150, net total 818.03 (matches ImponibileImporto)
     expect(xml).toContain("<Quantita>2.00</Quantita>");
