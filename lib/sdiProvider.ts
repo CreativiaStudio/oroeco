@@ -36,6 +36,7 @@ export interface FatturaAggiornamentoItem {
   sdi_messaggio?: string | null;
   sdi_nome_file?: string;
   origine?: string;
+  test?: 0 | 1 | "0" | "1" | boolean;
   dati_documento?: {
     mittente?: Record<string, unknown>;
     destinatario?: Record<string, unknown>;

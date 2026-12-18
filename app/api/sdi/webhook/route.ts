@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   type FatturaAggiornamentoItem,
   getSdiMode,
+  type SdiEnvironment,
   upsertSdiUpdateRecord,
   verifySdiWebhookToken,
 } from "@/lib/sdiProvider";
@@ -58,7 +59,13 @@ export async function POST(req: Request) {
   }> = [];
 
   for (const item of items) {
-    const saved = await upsertSdiUpdateRecord(supabase, item, mode);
+    const itemEnv: SdiEnvironment =
+      item.test !== undefined && item.test !== null
+        ? Number(item.test) === 1 || item.test === true
+          ? "test"
+          : "prod"
+        : mode;
+    const saved = await upsertSdiUpdateRecord(supabase, item, itemEnv);
     processed.push({
       providerDocId: Number(saved.provider_doc_id),
       direction: String(saved.direction),

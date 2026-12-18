@@ -125,7 +125,11 @@ const COUNTRY_BADGES: Record<string, string> = {
   IT: "Italia",
 };
 
-const YEAR_OPTIONS = ["all", "2026", "2025", "2024", "2023", "2022", "2021", "2020"];
+const MAX_ARCHIVE_YEAR = Math.max(new Date().getFullYear(), 2026);
+const YEAR_OPTIONS = [
+  "all",
+  ...Array.from({ length: MAX_ARCHIVE_YEAR - 2020 + 1 }, (_, i) => String(MAX_ARCHIVE_YEAR - i)),
+];
 
 const EMPTY_FOREIGN_FORM: ForeignSelfInvoiceInput & { isStorno: boolean } = {
   docType: "TD18",
@@ -156,7 +160,7 @@ function formatBytes(bytes: number): string {
 
 function SdiStatusBadge({ status, source }: { status: string; source?: string }) {
   const s = (status || "").toUpperCase();
-  const isOk = s === "CONS" || s === "ACCE" || s === "DECO" || s === "NONC";
+  const isOk = s === "CONS" || s === "RICE" || s === "ACCE" || s === "DECO" || s === "NONC";
   const isErr = s === "ERRO" || s === "RIFI";
   return (
     <span
@@ -191,7 +195,7 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
   const [suppliers, setSuppliers] = useState<SupplierRow[]>([]);
 
   const [dirFilter, setDirFilter] = useState<DirectionFilter>("all");
-  const [yearFilter, setYearFilter] = useState<string>("2026");
+  const [yearFilter, setYearFilter] = useState<string>(String(MAX_ARCHIVE_YEAR));
   const [searchQuery, setSearchQuery] = useState("");
   const [pageOffset, setPageOffset] = useState(0);
   const PAGE_LIMIT = 50;
