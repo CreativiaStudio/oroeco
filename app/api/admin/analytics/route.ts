@@ -1,10 +1,15 @@
 import { NextResponse } from "next/server";
 import { getAdminSessionFromRequest } from "@/lib/adminAuth";
+import { COLD_ARCHIVE_RETENTION_DAYS, RAW_ANALYTICS_RETENTION_DAYS } from "@/lib/coldArchive";
 import { getServiceSupabase } from "@/lib/supabase";
+import { fetchAllPaged } from "@/lib/supabasePagination";
 
 export const dynamic = "force-dynamic";
 
 type RangeKey = "today" | "7d" | "30d" | "90d" | "all";
+
+const ANALYTICS_CACHE_TTL_MS = 60_000;
+const analyticsMemoryCache = new Map<RangeKey, { expiresAt: number; payload: unknown }>();
 
 const CHANNEL_LABELS: Readonly<Record<string, string>> = {
   google_organic: "Google Organico",
@@ -108,60 +113,95 @@ export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const { key: rangeKey, startIso, days } = resolveStartDate(searchParams.get("range"));
+    const bypassCache = searchParams.get("fresh") === "1";
+
+    if (!bypassCache) {
+      const cached = analyticsMemoryCache.get(rangeKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return NextResponse.json(cached.payload, {
+          headers: { "Cache-Control": "private, max-age=30" },
+        });
+      }
+    }
+
     const startDateOnly = startIso ? startIso.slice(0, 10) : null;
     const sb = getServiceSupabase();
 
-    let ga4Query = sb
-      .from("oroeco_ga4_snapshots")
-      .select("*")
-      .order("snapshot_date", { ascending: true });
-    if (startDateOnly) ga4Query = ga4Query.gte("snapshot_date", startDateOnly);
+    const [ga4Rows, rollupAllRows, cartsRes, sales, consents, appointmentsRes, coldArchivesRes] =
+      await Promise.all([
+        fetchAllPaged<any>(
+          (from, to) => {
+            let q = sb
+              .from("oroeco_ga4_snapshots")
+              .select("*")
+              .order("snapshot_date", { ascending: true })
+              .range(from, to);
+            if (startDateOnly) q = q.gte("snapshot_date", startDateOnly);
+            return q;
+          },
+          { label: "Analytics ga4_snapshots" },
+        ),
+        fetchAllPaged<any>(
+          (from, to) => {
+            let q = sb
+              .from("oroeco_analytics_daily_rollup")
+              .select("*")
+              .order("rollup_date", { ascending: true })
+              .range(from, to);
+            if (startDateOnly) q = q.gte("rollup_date", startDateOnly);
+            return q;
+          },
+          { label: "Analytics daily_rollup" },
+        ),
+        sb
+          .from("oroeco_abandoned_carts")
+          .select(
+            "id,visitor_id,email,phone,items,item_count,subtotal,status,synced_to_n8n,last_activity_at,created_at",
+          )
+          .not("visitor_id", "like", "vid_test_%")
+          .order("last_activity_at", { ascending: false })
+          .limit(150),
+        fetchAllPaged<any>(
+          (from, to) => {
+            let q = sb
+              .from("oroeco_sales")
+              .select("id,sale_number,sale_type,payment_method,total_amount,status,created_at")
+              .eq("status", "completed")
+              .order("created_at", { ascending: false })
+              .range(from, to);
+            if (startIso) q = q.gte("created_at", startIso);
+            return q;
+          },
+          { label: "Analytics sales" },
+        ),
+        fetchAllPaged<any>(
+          (from, to) => {
+            let q = sb
+              .from("oroeco_cookie_consents")
+              .select("visitor_id,categories,created_at")
+              .order("created_at", { ascending: false })
+              .range(from, to);
+            if (startIso) q = q.gte("created_at", startIso);
+            return q;
+          },
+          { label: "Analytics consents" },
+        ),
+        (() => {
+          let q = sb
+            .from("oroeco_audit_log")
+            .select("id", { count: "exact", head: true })
+            .eq("category", "CRM")
+            .eq("action", "APPOINTMENT_BOOKED");
+          if (startIso) q = q.gte("created_at", startIso);
+          return q;
+        })(),
+        sb
+          .from("oroeco_cold_archives")
+          .select("dataset,period_key,summary,pruned_at")
+          .in("dataset", ["analytics_monthly", "cookie_consents"])
+          .order("period_key", { ascending: true }),
+      ]);
 
-    let rollupQuery = sb
-      .from("oroeco_analytics_daily_rollup")
-      .select("*")
-      .order("rollup_date", { ascending: true });
-    if (startDateOnly) rollupQuery = rollupQuery.gte("rollup_date", startDateOnly);
-
-    const cartsPromise = sb
-      .from("oroeco_abandoned_carts")
-      .select("id,visitor_id,email,phone,items,item_count,subtotal,status,synced_to_n8n,last_activity_at,created_at")
-      .not("visitor_id", "like", "vid_test_%")
-      .order("last_activity_at", { ascending: false })
-      .limit(500);
-
-    let salesQuery = sb
-      .from("oroeco_sales")
-      .select("id,sale_number,sale_type,payment_method,total_amount,status,created_at")
-      .eq("status", "completed")
-      .order("created_at", { ascending: false })
-      .limit(2000);
-    if (startIso) salesQuery = salesQuery.gte("created_at", startIso);
-
-    let consentsQuery = sb
-      .from("oroeco_cookie_consents")
-      .select("visitor_id,categories,created_at")
-      .order("created_at", { ascending: false })
-      .limit(5000);
-    if (startIso) consentsQuery = consentsQuery.gte("created_at", startIso);
-
-    let appointmentsQuery = sb
-      .from("oroeco_audit_log")
-      .select("id", { count: "exact", head: true })
-      .eq("category", "CRM")
-      .eq("action", "APPOINTMENT_BOOKED");
-    if (startIso) appointmentsQuery = appointmentsQuery.gte("created_at", startIso);
-
-    const [ga4Res, rollupRes, cartsRes, salesRes, consentsRes, appointmentsRes] = await Promise.all([
-      ga4Query,
-      rollupQuery,
-      cartsPromise,
-      salesQuery,
-      consentsQuery,
-      appointmentsQuery,
-    ]);
-
-    const ga4Rows = ga4Res.data || [];
     const ga4ByDate = new Map<string, any>();
     let latestGa4SyncedAt: string | null = null;
     let latestGa4Date: string | null = null;
@@ -182,7 +222,7 @@ export async function GET(req: Request) {
     }
 
     // Rollup giornalieri compatti per giorni non già coperti dagli snapshot GA4
-    const rollupRows = (rollupRes.data || []).filter((r: any) => {
+    const rollupRows = rollupAllRows.filter((r: any) => {
       const dk = String(r.rollup_date || "").slice(0, 10);
       return dk && !ga4ByDate.has(dk);
     });
@@ -195,40 +235,46 @@ export async function GET(req: Request) {
       if (!latestRollupDate || dk > latestRollupDate) latestRollupDate = dk;
     }
 
-    // Calcola il limite minimo per interrogare solo eventi grezzi davvero necessari (riduce al minimo l'egress DB)
+    // Limite minimo eventi grezzi: non scaricare MAI giorni già consolidati nei rollup (taglio egress)
     const rawFloorCandidates: string[] = [];
     if (startIso) rawFloorCandidates.push(startIso);
     if (latestGa4SyncedAt) rawFloorCandidates.push(latestGa4SyncedAt);
-    if (
-      latestRollupDate &&
-      (!latestGa4Date || (startDateOnly && startDateOnly > latestGa4Date))
-    ) {
+    if (latestRollupDate) {
       rawFloorCandidates.push(nextUtcDayIso(latestRollupDate));
     }
     const effectiveRawStartIso = rawFloorCandidates.length
       ? rawFloorCandidates.reduce((max, cur) => (cur > max ? cur : max))
       : null;
 
-    const events: any[] = [];
-    const PAGE = 1000;
-    for (let offset = 0; offset < 10000; offset += PAGE) {
-      let q = sb
-        .from("oroeco_analytics_events")
-        .select(
-          "event_name,visitor_id,session_id,page_path,traffic_channel,device_type,product_sku,product_name,product_brand,event_value,metadata,created_at",
-        )
-        .order("created_at", { ascending: false })
-        .range(offset, offset + PAGE - 1);
-      if (effectiveRawStartIso) q = q.gte("created_at", effectiveRawStartIso);
-      const { data, error } = await q;
-      if (error) {
-        console.error("[API Admin Analytics] Errore oroeco_analytics_events:", error.message);
-        break;
-      }
-      if (!data || data.length === 0) break;
-      events.push(...data);
-      if (data.length < PAGE) break;
-    }
+    const [events, contactEvents] = await Promise.all([
+      fetchAllPaged<any>(
+        (from, to) => {
+          let q = sb
+            .from("oroeco_analytics_events")
+            .select(
+              "event_name,visitor_id,session_id,page_path,traffic_channel,device_type,product_sku,product_name,product_brand,event_value,created_at",
+            )
+            .order("created_at", { ascending: false })
+            .range(from, to);
+          if (effectiveRawStartIso) q = q.gte("created_at", effectiveRawStartIso);
+          return q;
+        },
+        { label: "Analytics raw events" },
+      ),
+      fetchAllPaged<any>(
+        (from, to) => {
+          let q = sb
+            .from("oroeco_analytics_events")
+            .select("metadata,created_at")
+            .eq("event_name", "contact")
+            .order("created_at", { ascending: false })
+            .range(from, to);
+          if (effectiveRawStartIso) q = q.gte("created_at", effectiveRawStartIso);
+          return q;
+        },
+        { label: "Analytics contact clicks" },
+      ),
+    ]);
 
     // Eventi live raccolti DOPO l'ultima sincronizzazione GA4 e non già consolidati nei rollup
     const postSyncEvents = events.filter((ev) => {
@@ -348,6 +394,120 @@ export async function GET(req: Request) {
       }
     }
 
+    // Mesi freddi (> 90 giorni) cristallizzati su Cloudflare R2: fondi SOLO mesi non già presenti in DB caldo
+    const coldArchives = coldArchivesRes.data || [];
+    const hotAnalyticsMonths = new Set<string>([
+      ...Array.from(ga4ByDate.keys()).map((d) => d.slice(0, 7)),
+      ...Array.from(rollupByDate.keys()).map((d) => d.slice(0, 7)),
+    ]);
+    const hotConsentMonths = new Set<string>(
+      consents.map((c) => toDayKey(c.created_at).slice(0, 7)).filter(Boolean),
+    );
+    const startMonthKey = startDateOnly ? startDateOnly.slice(0, 7) : null;
+
+    let coldConsentsCount = 0;
+    let coldConsentUniqueVisitorsCount = 0;
+    let coldAnalyticsAccepted = 0;
+    let coldMarketingAccepted = 0;
+    const coldConsentDays: Array<{ date: string; total: number; analytics: number }> = [];
+
+    for (const arch of coldArchives) {
+      const pk = String(arch.period_key || "");
+      if (startMonthKey && pk < startMonthKey) continue;
+      const sum = (arch.summary || {}) as Record<string, any>;
+
+      if (arch.dataset === "analytics_monthly" && arch.pruned_at && !hotAnalyticsMonths.has(pk)) {
+        rollupVisitorsSum += Number(sum.visitors || 0);
+        rollupSessionsSum += Number(sum.sessions || 0);
+        rollupPageViewsSum += Number(sum.pageViews || 0);
+        rollupProductViewsSum += Number(sum.productViews || 0);
+        rollupPdpVisitorsSum += Number(sum.pdpVisitors || 0);
+        rollupAddToCartSum += Number(sum.addToCart || 0);
+        rollupCartVisitorsSum += Number(sum.cartVisitors || 0);
+        rollupCheckoutCountSum += Number(sum.checkoutCount || 0);
+        rollupCheckoutVisitorsSum += Number(sum.checkoutVisitors || 0);
+        rollupBuyerVisitorsSum += Number(sum.buyerVisitors || 0);
+        whatsappClicks += Number(sum.whatsappClicks || 0);
+        phoneClicks += Number(sum.phoneClicks || 0);
+        leadEventsCount += Number(sum.leadsCount || 0);
+
+        if (Array.isArray(sum.channels)) {
+          for (const c of sum.channels) {
+            const chKey = String(c?.key || "direct");
+            const prev = rollupChannelTotals.get(chKey) || { visitors: 0, sessions: 0 };
+            prev.visitors += Number(c?.visitors || 0);
+            prev.sessions += Number(c?.sessions || 0);
+            rollupChannelTotals.set(chKey, prev);
+          }
+        }
+        if (sum.devices && typeof sum.devices === "object") {
+          rollupDevicesTotals.desktop += Number(sum.devices.desktop || 0);
+          rollupDevicesTotals.mobile += Number(sum.devices.mobile || 0);
+          rollupDevicesTotals.tablet += Number(sum.devices.tablet || 0);
+        }
+        if (Array.isArray(sum.topPages)) {
+          for (const pg of sum.topPages) {
+            const p = String(pg?.path || "/");
+            const prev = rollupPageTotals.get(p) || { views: 0, uniqueVisitors: 0 };
+            prev.views += Number(pg?.views || 0);
+            prev.uniqueVisitors += Number(pg?.uniqueVisitors || 0);
+            rollupPageTotals.set(p, prev);
+          }
+        }
+        if (Array.isArray(sum.topProducts)) {
+          for (const pr of sum.topProducts) {
+            const sku = String(pr?.sku || pr?.name || "N/D");
+            const prev = productStats.get(sku) || {
+              sku,
+              name: String(pr?.name || sku),
+              brand: String(pr?.brand || "ORO&CO"),
+              views: 0,
+              addToCart: 0,
+            };
+            prev.views += Number(pr?.views || 0);
+            prev.addToCart += Number(pr?.addToCart || 0);
+            productStats.set(sku, prev);
+          }
+        }
+        if (Array.isArray(sum.topBrands)) {
+          for (const br of sum.topBrands) {
+            const brand = String(br?.brand || "").trim();
+            if (!brand) continue;
+            const prev = brandStats.get(brand) || { brand, views: 0, addToCart: 0 };
+            prev.views += Number(br?.views || 0);
+            prev.addToCart += Number(br?.addToCart || 0);
+            brandStats.set(brand, prev);
+          }
+        }
+      } else if (arch.dataset === "cookie_consents" && arch.pruned_at && !hotConsentMonths.has(pk)) {
+        coldConsentsCount += Number(sum.totalConsents || 0);
+        coldConsentUniqueVisitorsCount += Number(sum.uniqueVisitorsCount || 0);
+        coldAnalyticsAccepted += Number(sum.analyticsAccepted || 0);
+        coldMarketingAccepted += Number(sum.marketingAccepted || 0);
+        if (Array.isArray(sum.byDay)) {
+          for (const d of sum.byDay) {
+            if (d?.date) {
+              coldConsentDays.push({
+                date: String(d.date),
+                total: Number(d.total || 0),
+                analytics: Number(d.analytics || 0),
+              });
+            }
+          }
+        }
+      }
+    }
+
+    for (const ce of contactEvents) {
+      const createdAt = String(ce.created_at || "");
+      if (latestGa4SyncedAt && createdAt <= latestGa4SyncedAt) continue;
+      const dk = toDayKey(createdAt);
+      if (dk && rollupByDate.has(dk)) continue;
+      const method = ce.metadata?.method;
+      if (method === "whatsapp") whatsappClicks += 1;
+      else if (method === "phone") phoneClicks += 1;
+    }
+
     for (const ev of postSyncEvents) {
       const visitorId = String(ev.visitor_id || "");
       const sessionId = String(ev.session_id || ev.visitor_id || "");
@@ -444,20 +604,23 @@ export async function GET(req: Request) {
         if (visitorId) checkoutVisitors.add(visitorId);
       } else if (eventName === "purchase") {
         if (visitorId) buyerVisitors.add(visitorId);
-      } else if (eventName === "contact") {
-        const method = ev.metadata?.method;
-        if (method === "whatsapp") whatsappClicks += 1;
-        else if (method === "phone") phoneClicks += 1;
       } else if (eventName === "generate_lead") {
         leadEventsCount += 1;
       }
     }
 
-    // Consensi GDPR
-    const consents = consentsRes.data || [];
-    const totalConsents = consents.length;
+    // Consensi GDPR (caldi + mesi potati su R2)
+    const totalConsents = consents.length + coldConsentsCount;
     const consentVisitorsSet = new Set<string>();
-    const consentDayMap = new Map<string, { visitors: Set<string>; analyticsAccepted: number }>();
+    const consentDayMap = new Map<string, { visitors: Set<string>; extraCount: number; analyticsAccepted: number }>();
+
+    for (const cd of coldConsentDays) {
+      consentDayMap.set(cd.date, {
+        visitors: new Set(),
+        extraCount: cd.total,
+        analyticsAccepted: cd.analytics,
+      });
+    }
 
     for (const c of consents) {
       const vid = String(c.visitor_id || "");
@@ -465,7 +628,7 @@ export async function GET(req: Request) {
       if (vid) consentVisitorsSet.add(vid);
       if (dayKey) {
         if (!consentDayMap.has(dayKey)) {
-          consentDayMap.set(dayKey, { visitors: new Set(), analyticsAccepted: 0 });
+          consentDayMap.set(dayKey, { visitors: new Set(), extraCount: 0, analyticsAccepted: 0 });
         }
         const entry = consentDayMap.get(dayKey)!;
         if (vid) entry.visitors.add(vid);
@@ -479,14 +642,16 @@ export async function GET(req: Request) {
         return {
           date,
           label: `${dd}/${mm}`,
-          uniqueVisitors: val.visitors.size,
+          uniqueVisitors: val.visitors.size + val.extraCount,
           analyticsAccepted: val.analyticsAccepted,
         };
       })
       .sort((a, b) => a.date.localeCompare(b.date));
 
-    const analyticsAccepted = consents.filter((c) => Boolean(c.categories?.analytics)).length;
-    const marketingAccepted = consents.filter((c) => Boolean(c.categories?.marketing)).length;
+    const analyticsAccepted =
+      consents.filter((c) => Boolean(c.categories?.analytics)).length + coldAnalyticsAccepted;
+    const marketingAccepted =
+      consents.filter((c) => Boolean(c.categories?.marketing)).length + coldMarketingAccepted;
 
     // Serie giornaliera continua (GA4 storico + rollup compatti + live events di giornata)
     let seriesDays = Math.min(90, Math.max(1, days));
@@ -738,8 +903,7 @@ export async function GET(req: Request) {
       .sort((a, b) => b.views + b.addToCart * 3 - (a.views + a.addToCart * 3))
       .slice(0, 12);
 
-    // Vendite reali nel periodo
-    const sales = salesRes.data || [];
+    // Vendite reali nel periodo (paginato senza tetto 1.000)
     let totalRevenue = 0;
     let onlineRevenue = 0;
     let storeRevenue = 0;
@@ -831,77 +995,86 @@ export async function GET(req: Request) {
       })),
     }));
 
-    return NextResponse.json(
-      {
-        success: true,
-        range: rangeKey,
-        summary: {
-          uniqueVisitors,
-          uniqueSessions,
-          pageViews,
-          pagesPerSession:
-            uniqueSessions > 0 ? Number((pageViews / uniqueSessions).toFixed(1)) : 0,
-          productViews,
-          addToCartCount,
-          checkoutCount,
-          scrollEvents: ga4ScrollSum,
-          formStartEvents: ga4FormStartSum,
-          onlinePurchases: onlineSalesCount,
-          storeSalesCount,
-          totalRevenue: Number(totalRevenue.toFixed(2)),
-          onlineRevenue: Number(onlineRevenue.toFixed(2)),
-          storeRevenue: Number(storeRevenue.toFixed(2)),
-          aov:
-            sales.length > 0 ? Number((totalRevenue / sales.length).toFixed(2)) : 0,
-          whatsappClicks,
-          phoneClicks,
-          appointmentsCount: Math.max(appointmentsRes.count || 0, leadEventsCount),
-          abandonedCartsCount,
-          abandonedCartsInRangeCount: recoverableCartsInRange.length,
-          abandonedCartsValue: Number(abandonedCartsValue.toFixed(2)),
-          abandonedCartsItems,
-          cartAbandonmentRate,
-          conversionRate,
-          totalConsents,
-          consentUniqueVisitors: consentVisitorsSet.size,
-          analyticsConsentRate:
-            totalConsents > 0 ? Number(((analyticsAccepted / totalConsents) * 100).toFixed(1)) : 0,
-          marketingConsentRate:
-            totalConsents > 0 ? Number(((marketingAccepted / totalConsents) * 100).toFixed(1)) : 0,
-          ga4SyncedAt: latestGa4SyncedAt,
-        },
-        funnel: {
-          visitors: uniqueVisitors,
-          productVisitors: effectivePdpVisitors,
-          cartVisitors: effectiveCartUsers,
-          checkoutVisitors: checkoutVisitors.size + rollupCheckoutVisitorsSum,
-          buyers: effectiveBuyers,
-          pdpRate,
-          cartRate,
-          checkoutRate,
-        },
-        dailySeries,
-        channels,
-        devices,
-        topPages,
-        topProducts,
-        topBrands,
-        consentsByDay,
-        abandonedCarts: mappedCarts,
-        trackingStatus: {
-          firstPartyEnabled: true,
-          autoRotationEnabled: true,
-          rawRetentionDays: 30,
-          ga4Synced: ga4Rows.length > 0,
-          ga4Configured: Boolean((process.env.NEXT_PUBLIC_GA4_ID || "").trim()),
-          gtmConfigured: Boolean((process.env.NEXT_PUBLIC_GTM_ID || "").trim()),
-          metaCapiConfigured: Boolean(
-            (process.env.META_PIXEL_ID || "").trim() && (process.env.META_CAPI_TOKEN || "").trim(),
-          ),
-        },
+    const responsePayload = {
+      success: true,
+      range: rangeKey,
+      summary: {
+        uniqueVisitors,
+        uniqueSessions,
+        pageViews,
+        pagesPerSession:
+          uniqueSessions > 0 ? Number((pageViews / uniqueSessions).toFixed(1)) : 0,
+        productViews,
+        addToCartCount,
+        checkoutCount,
+        scrollEvents: ga4ScrollSum,
+        formStartEvents: ga4FormStartSum,
+        onlinePurchases: onlineSalesCount,
+        storeSalesCount,
+        totalRevenue: Number(totalRevenue.toFixed(2)),
+        onlineRevenue: Number(onlineRevenue.toFixed(2)),
+        storeRevenue: Number(storeRevenue.toFixed(2)),
+        aov:
+          sales.length > 0 ? Number((totalRevenue / sales.length).toFixed(2)) : 0,
+        whatsappClicks,
+        phoneClicks,
+        appointmentsCount: Math.max(appointmentsRes.count || 0, leadEventsCount),
+        abandonedCartsCount,
+        abandonedCartsInRangeCount: recoverableCartsInRange.length,
+        abandonedCartsValue: Number(abandonedCartsValue.toFixed(2)),
+        abandonedCartsItems,
+        cartAbandonmentRate,
+        conversionRate,
+        totalConsents,
+        consentUniqueVisitors: consentVisitorsSet.size + coldConsentUniqueVisitorsCount,
+        analyticsConsentRate:
+          totalConsents > 0 ? Number(((analyticsAccepted / totalConsents) * 100).toFixed(1)) : 0,
+        marketingConsentRate:
+          totalConsents > 0 ? Number(((marketingAccepted / totalConsents) * 100).toFixed(1)) : 0,
+        ga4SyncedAt: latestGa4SyncedAt,
       },
-      { headers: { "Cache-Control": "no-store" } },
-    );
+      funnel: {
+        visitors: uniqueVisitors,
+        productVisitors: effectivePdpVisitors,
+        cartVisitors: effectiveCartUsers,
+        checkoutVisitors: checkoutVisitors.size + rollupCheckoutVisitorsSum,
+        buyers: effectiveBuyers,
+        pdpRate,
+        cartRate,
+        checkoutRate,
+      },
+      dailySeries,
+      channels,
+      devices,
+      topPages,
+      topProducts,
+      topBrands,
+      consentsByDay,
+      abandonedCarts: mappedCarts,
+      trackingStatus: {
+        firstPartyEnabled: true,
+        autoRotationEnabled: true,
+        rawRetentionDays: RAW_ANALYTICS_RETENTION_DAYS,
+        hotRetentionDays: COLD_ARCHIVE_RETENTION_DAYS,
+        coldArchiveProvider: "Cloudflare R2 (AES-256-GCM)",
+        coldArchivesCount: coldArchives.length,
+        ga4Synced: ga4Rows.length > 0,
+        ga4Configured: Boolean((process.env.NEXT_PUBLIC_GA4_ID || "").trim()),
+        gtmConfigured: Boolean((process.env.NEXT_PUBLIC_GTM_ID || "").trim()),
+        metaCapiConfigured: Boolean(
+          (process.env.META_PIXEL_ID || "").trim() && (process.env.META_CAPI_TOKEN || "").trim(),
+        ),
+      },
+    };
+
+    analyticsMemoryCache.set(rangeKey, {
+      expiresAt: Date.now() + ANALYTICS_CACHE_TTL_MS,
+      payload: responsePayload,
+    });
+
+    return NextResponse.json(responsePayload, {
+      headers: { "Cache-Control": "private, max-age=30" },
+    });
   } catch (err) {
     console.error("[API Admin Analytics GET] Error:", err);
     return NextResponse.json(

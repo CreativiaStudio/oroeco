@@ -34,6 +34,9 @@ function normalizeMovementType(raw: unknown): InventoryMovementType {
   return "manual_adjustment";
 }
 
+const INVENTORY_TX_COLUMNS =
+  "id,product_id,sku,barcode,product_name,change_quantity,previous_quantity,new_quantity,movement_type,reference_id,operator,notes,created_at";
+
 /**
  * Fetch recent inventory audit transactions from Supabase.
  */
@@ -43,7 +46,7 @@ export async function getDbInventoryTransactions(
   const serviceClient = getServiceSupabase();
   const { data, error } = await serviceClient
     .from("oroeco_inventory_transactions")
-    .select("*")
+    .select(INVENTORY_TX_COLUMNS)
     .order("created_at", { ascending: false })
     .limit(limit);
 
@@ -94,6 +97,8 @@ const PUBLIC_PRODUCT_COLUMNS = [
   "approval_status",
   "created_at",
 ].join(",");
+
+const ADMIN_PRODUCT_COLUMNS = `${PUBLIC_PRODUCT_COLUMNS},supplier_cost,markup_multiplier,supplier_name,invoice_ref`;
 
 function buildBrandSlug(brandName: unknown): string {
   if (typeof brandName !== "string" || !brandName.trim()) return "";
@@ -463,30 +468,46 @@ export const getPublicSitemapEntriesDb = unstable_cache(
 /**
  * Fetch all products (including Solo Cassa and supplier costs) — RESERVED FOR AUTHENTICATED ADMIN API ONLY.
  */
-export async function getDbProducts(): Promise<Product[]> {
-  const serviceClient = getServiceSupabase();
-  const PAGE_SIZE = 1000;
-  const allRows: any[] = [];
-
-  for (let offset = 0; offset < 10000; offset += PAGE_SIZE) {
+const getCachedAdminProductsChunk = unstable_cache(
+  async (pageIndex: number): Promise<Product[]> => {
+    const serviceClient = getCachedServiceSupabase();
+    const from = pageIndex * PUBLIC_CACHE_PAGE_SIZE;
+    const to = from + PUBLIC_CACHE_PAGE_SIZE - 1;
     const { data, error } = await serviceClient
       .from("oroeco_products")
-      .select("*")
+      .select(ADMIN_PRODUCT_COLUMNS)
       .order("created_at", { ascending: false })
-      .range(offset, offset + PAGE_SIZE - 1);
+      .range(from, to);
 
     if (error) {
-      console.error("Error fetching products from Supabase:", error);
-      if (allRows.length === 0) return [];
-      break;
+      console.error("Error fetching admin products chunk from Supabase:", error);
+      throw error;
     }
 
-    if (!data || data.length === 0) break;
-    allRows.push(...data);
-    if (data.length < PAGE_SIZE) break;
-  }
+    return (data || []).map((p) => mapDbRowToProduct(p, true));
+  },
+  ["oroeco-admin-products-chunk-v1"],
+  { revalidate: 120, tags: [CATALOG_CACHE_TAG] },
+);
 
-  return allRows.map((p) => mapDbRowToProduct(p, true));
+/**
+ * Fetch ALL products from dedicated Supabase instance (paginated 400-row cached chunks)
+ * avoiding repeated full-catalog egress while staying under Next's 2 MB cache key limit.
+ */
+export async function getDbProducts(): Promise<Product[]> {
+  const allProducts: Product[] = [];
+  for (let page = 0; page < 25; page++) {
+    try {
+      const chunk = await getCachedAdminProductsChunk(page);
+      if (chunk.length === 0) break;
+      allProducts.push(...chunk);
+      if (chunk.length < PUBLIC_CACHE_PAGE_SIZE) break;
+    } catch {
+      if (allProducts.length === 0) return [];
+      break;
+    }
+  }
+  return allProducts;
 }
 
 /**

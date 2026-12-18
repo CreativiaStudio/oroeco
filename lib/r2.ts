@@ -2,6 +2,7 @@ import {
   S3Client,
   ListObjectsV2Command,
   PutObjectCommand,
+  GetObjectCommand,
   DeleteObjectCommand,
   HeadObjectCommand,
 } from "@aws-sdk/client-s3";
@@ -82,8 +83,10 @@ export async function listR2Objects(options?: {
   const response = await client.send(command);
   const rawItems = response.Contents || [];
 
+  const isArchiveBrowse = prefix.startsWith("archives/");
+
   let items: R2MediaItem[] = rawItems
-    .filter((obj) => obj.Key && !obj.Key.endsWith("/"))
+    .filter((obj) => obj.Key && !obj.Key.endsWith("/") && (isArchiveBrowse || !obj.Key.startsWith("archives/")))
     .map((obj) => {
       const key = obj.Key!;
       const parts = key.split("/");
@@ -161,17 +164,70 @@ export async function deleteObjectFromR2(key: string): Promise<void> {
   );
 }
 
-export async function headObjectInR2(key: string): Promise<boolean> {
+export async function headObjectDetailsInR2(
+  key: string,
+): Promise<{ exists: boolean; size: number }> {
   try {
     const client = getR2Client();
-    await client.send(
+    const res = await client.send(
       new HeadObjectCommand({
         Bucket: R2_BUCKET,
         Key: key.replace(/^\/+/, ""),
-      })
+      }),
     );
-    return true;
+    return {
+      exists: true,
+      size: Number(res.ContentLength || 0),
+    };
   } catch {
-    return false;
+    return { exists: false, size: 0 };
+  }
+}
+
+export async function headObjectInR2(key: string): Promise<boolean> {
+  const details = await headObjectDetailsInR2(key);
+  return details.exists;
+}
+
+export async function uploadPrivateBufferToR2(params: {
+  key: string;
+  body: Buffer | Uint8Array;
+  contentType?: string;
+}): Promise<{ key: string; size: number }> {
+  const client = getR2Client();
+  const cleanKey = params.key.replace(/^\/+/, "");
+
+  await client.send(
+    new PutObjectCommand({
+      Bucket: R2_BUCKET,
+      Key: cleanKey,
+      Body: params.body,
+      ContentType: params.contentType || "application/octet-stream",
+      CacheControl: "private, no-store",
+    }),
+  );
+
+  return {
+    key: cleanKey,
+    size: params.body.byteLength,
+  };
+}
+
+export async function getObjectBufferFromR2(key: string): Promise<Buffer | null> {
+  const client = getR2Client();
+  try {
+    const res = await client.send(
+      new GetObjectCommand({
+        Bucket: R2_BUCKET,
+        Key: key.replace(/^\/+/, ""),
+      }),
+    );
+    if (!res.Body) return null;
+    const bytes = await res.Body.transformToByteArray();
+    return Buffer.from(bytes);
+  } catch (err: any) {
+    const code = err?.name || err?.Code || err?.$metadata?.httpStatusCode;
+    if (code === "NoSuchKey" || code === 404) return null;
+    throw err;
   }
 }

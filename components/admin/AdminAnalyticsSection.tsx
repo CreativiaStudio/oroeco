@@ -3,13 +3,18 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
+  Archive,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   CheckCircle2,
+  Database,
+  Download,
   Eye,
   Globe,
+  HardDrive,
   Laptop,
+  Loader2,
   MessageSquare,
   Phone,
   RefreshCw,
@@ -198,9 +203,85 @@ export function AdminAnalyticsSection() {
     }
   }, []);
 
+  // Stato Salute DB Supabase & Archivio Freddo Cloudflare R2
+  const [archiveStatus, setArchiveStatus] = useState<{
+    policy: {
+      rawAnalyticsRetentionDays: number;
+      hotRetentionDays: number;
+      paginationEnabled: boolean;
+      coldStorage: string;
+    };
+    hotCounts: Record<string, number>;
+    archives: Array<{
+      id: string;
+      dataset: string;
+      period_key: string;
+      row_count: number;
+      raw_bytes: number;
+      compressed_bytes: number;
+      archived_at: string;
+      pruned_at: string | null;
+    }>;
+  } | null>(null);
+  const [archiveActionLoading, setArchiveActionLoading] = useState<"snapshot" | "rotate" | null>(null);
+  const [archiveMessage, setArchiveMessage] = useState<string | null>(null);
+
+  const loadArchiveStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/archives", { cache: "no-store" });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json?.ok && json.hotCounts) {
+        setArchiveStatus({
+          policy: json.policy,
+          hotCounts: json.hotCounts,
+          archives: json.archives || [],
+        });
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const handleRunArchiveAction = async (action: "snapshot_current" | "run_now") => {
+    setArchiveActionLoading(action === "snapshot_current" ? "snapshot" : "rotate");
+    setArchiveMessage(null);
+    try {
+      const res = await fetch("/api/admin/archives", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.ok) {
+        setArchiveMessage(json?.error || "Errore durante l'operazione di archiviazione R2.");
+        return;
+      }
+      if (json.hotCounts) {
+        setArchiveStatus({
+          policy: json.policy,
+          hotCounts: json.hotCounts,
+          archives: json.archives || [],
+        });
+      }
+      const n = json.result?.archivedCount ?? 0;
+      setArchiveMessage(
+        action === "snapshot_current"
+          ? `Snapshot cifrato AES-256-GCM salvato su Cloudflare R2 (${n} archivi aggiornati senza potare i dati attuali).`
+          : `Rotazione completata: ${n} pacchetti > 90 giorni cristallizzati su Cloudflare R2 e liberati da Supabase.`,
+      );
+    } finally {
+      setArchiveActionLoading(null);
+    }
+  };
+
   useEffect(() => {
     void loadAnalytics(range);
   }, [range, loadAnalytics]);
+
+  useEffect(() => {
+    void loadArchiveStatus();
+  }, [loadArchiveStatus]);
 
   const summary = data?.summary;
   const funnel = data?.funnel;
@@ -739,7 +820,7 @@ export function AdminAnalyticsSection() {
                 <CheckCircle2 className="h-3 w-3" /> Telemetria Server-Side
               </span>
               <span className="inline-flex items-center gap-1 rounded-sm border border-[#E5E0D5] bg-[#FAF9F6] px-2 py-0.5 text-[0.65rem] font-semibold text-graphite">
-                Rotazione 30gg + Storico
+                Raw 14gg · DB 90gg · R2 Cifrato
               </span>
               {data?.trackingStatus.ga4Synced || data?.trackingStatus.ga4Configured ? (
                 <span className="inline-flex items-center gap-1 rounded-sm border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[0.65rem] font-semibold text-emerald-800">
@@ -1058,6 +1139,149 @@ export function AdminAnalyticsSection() {
             Nessun carrello abbandonato attivo al momento.
           </p>
         )}
+      </section>
+
+      {/* ================================================================
+          SALUTE DATABASE SUPABASE (HOT 90 GG) & ARCHIVIO FREDDO CLOUDFLARE R2
+          ================================================================ */}
+      <section className="rounded-sm border border-[#E5E0D5] bg-white shadow-[0_14px_38px_-34px_rgba(10,10,10,0.45)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E0D5] bg-[#012236] px-5 py-4 text-white">
+          <div className="flex items-center gap-3">
+            <span className="grid h-9 w-9 place-items-center rounded-sm bg-[#C5A059] text-[#012236]">
+              <Database className="h-4 w-4" />
+            </span>
+            <div>
+              <h3 className="font-serif text-base font-semibold text-white">
+                Salute Database Supabase &amp; Archivio Storico Cloudflare R2
+              </h3>
+              <p className="text-[0.7rem] text-white/75">
+                Eventi grezzi {archiveStatus?.policy.rawAnalyticsRetentionDays ?? 14} gg · Dati caldi su Supabase{" "}
+                {archiveStatus?.policy.hotRetentionDays ?? 90} gg · Oltre 90 gg cristallizzato e cifrato AES-256-GCM su Cloudflare R2 · Paginazione &gt;1.000 righe attiva
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={archiveActionLoading !== null}
+              onClick={() => handleRunArchiveAction("snapshot_current")}
+              className="inline-flex items-center gap-1.5 rounded-sm border border-[#C5A059]/60 bg-white/10 px-3 py-1.5 text-[0.65rem] font-bold uppercase tracking-wider text-[#E6CD96] hover:bg-white/20 disabled:opacity-50"
+            >
+              {archiveActionLoading === "snapshot" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <HardDrive className="h-3.5 w-3.5" />
+              )}
+              Cristallizza Snapshot su R2
+            </button>
+            <button
+              type="button"
+              disabled={archiveActionLoading !== null}
+              onClick={() => handleRunArchiveAction("run_now")}
+              className="inline-flex items-center gap-1.5 rounded-sm bg-[#C5A059] px-3 py-1.5 text-[0.65rem] font-bold uppercase tracking-wider text-[#012236] hover:bg-[#d8b672] disabled:opacity-50"
+            >
+              {archiveActionLoading === "rotate" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              Esegui Rotazione &gt;90gg
+            </button>
+          </div>
+        </div>
+
+        {archiveMessage && (
+          <div className="border-b border-emerald-200 bg-emerald-50 px-5 py-2.5 text-xs font-medium text-emerald-800">
+            {archiveMessage}
+          </div>
+        )}
+
+        <div className="p-5 space-y-5">
+          {archiveStatus && (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+              {[
+                { label: "Eventi Raw", val: archiveStatus.hotCounts.analyticsEvents },
+                { label: "Rollup Giorni", val: archiveStatus.hotCounts.analyticsDailyRollups },
+                { label: "Snapshot GA4", val: archiveStatus.hotCounts.ga4Snapshots },
+                { label: "Scatola Nera / Audit", val: archiveStatus.hotCounts.auditLog },
+                { label: "Consensi Cookie", val: archiveStatus.hotCounts.cookieConsents },
+                { label: "Movimenti Stock", val: archiveStatus.hotCounts.inventoryTransactions },
+                { label: "Fatture SDI", val: archiveStatus.hotCounts.sdiDocuments },
+                { label: "Prodotti", val: archiveStatus.hotCounts.products },
+              ].map((stat) => (
+                <div
+                  key={stat.label}
+                  className="rounded-sm border border-[#E5E0D5] bg-[#FAF8F4] px-3 py-2"
+                >
+                  <span className="block text-[0.6rem] font-bold uppercase tracking-wider text-graphite-soft">
+                    {stat.label}
+                  </span>
+                  <strong className="font-mono text-base text-ink">{stat.val ?? 0}</strong>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {archiveStatus && archiveStatus.archives.length > 0 ? (
+            <div className="overflow-x-auto rounded-sm border border-[#E5E0D5]">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[#E5E0D5] bg-[#F8F7F4] text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
+                  <tr>
+                    <th className="px-4 py-2.5">Dataset</th>
+                    <th className="px-4 py-2.5">Periodo</th>
+                    <th className="px-4 py-2.5 text-right">Righe</th>
+                    <th className="px-4 py-2.5 text-right">Dim. Cifrata R2</th>
+                    <th className="px-4 py-2.5">Stato</th>
+                    <th className="px-4 py-2.5 text-right">Download Decifrato</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F0ECE3]">
+                  {archiveStatus.archives.map((arch) => (
+                    <tr key={arch.id} className="hover:bg-[#FAF8F4]">
+                      <td className="px-4 py-2.5 font-mono font-semibold text-ink">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Archive className="h-3.5 w-3.5 text-[#C5A059]" />
+                          {arch.dataset}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-ink">{arch.period_key}</td>
+                      <td className="px-4 py-2.5 text-right font-mono">{arch.row_count}</td>
+                      <td className="px-4 py-2.5 text-right font-mono text-graphite">
+                        {Math.max(1, Math.round(arch.compressed_bytes / 1024))} KB
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <span
+                          className={cn(
+                            "inline-flex rounded-full px-2 py-0.5 text-[0.6rem] font-bold uppercase",
+                            arch.pruned_at
+                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              : "bg-amber-50 text-amber-800 border border-amber-200",
+                          )}
+                        >
+                          {arch.pruned_at ? "Archiviato & Potato >90gg" : "Snapshot Sicurezza R2"}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <a
+                          href={`/api/admin/archives?download=${arch.id}`}
+                          className="inline-flex items-center gap-1 rounded-sm border border-[#E5E0D5] bg-white px-2.5 py-1 text-[0.65rem] font-semibold text-ink hover:border-[#C5A059]"
+                        >
+                          <Download className="h-3 w-3 text-[#C5A059]" />
+                          Scarica JSON
+                        </a>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="rounded-sm border border-dashed border-[#E5E0D5] bg-[#FAF8F4] px-4 py-4 text-xs text-graphite-soft">
+              Nessun pacchetto ancora su R2: tutti i record attuali hanno meno di 90 giorni. Puoi già generare uno <strong>Snapshot di Sicurezza su R2</strong> con il bottone in alto o attendere la rotazione automatica notturna.
+            </p>
+          )}
+        </div>
       </section>
     </div>
   );

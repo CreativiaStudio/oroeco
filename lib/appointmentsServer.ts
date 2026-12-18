@@ -1,4 +1,5 @@
 import { getServiceSupabase } from "@/lib/supabase";
+import { fetchAllPaged } from "@/lib/supabasePagination";
 
 export interface StoredAppointmentBooking {
   id: string;
@@ -20,15 +21,23 @@ export interface StoredAppointmentBooking {
 export async function readAllAppointments(): Promise<StoredAppointmentBooking[]> {
   try {
     const supabase = getServiceSupabase();
-    const { data, error } = await supabase
-      .from("oroeco_audit_log")
-      .select("action, details, created_at")
-      .eq("category", "CRM")
-      .in("action", ["APPOINTMENT_BOOKED", "APPOINTMENT_STATUS_UPDATED"])
-      .order("created_at", { ascending: true })
-      .limit(1000);
+    const data = await fetchAllPaged<{
+      action: string;
+      details: Record<string, unknown> | null;
+      created_at: string;
+    }>(
+      (from, to) =>
+        supabase
+          .from("oroeco_audit_log")
+          .select("action, details, created_at")
+          .eq("category", "CRM")
+          .in("action", ["APPOINTMENT_BOOKED", "APPOINTMENT_STATUS_UPDATED"])
+          .order("created_at", { ascending: true })
+          .range(from, to),
+      { label: "AppointmentsServer" },
+    );
 
-    if (error || !data) return [];
+    if (data.length === 0) return [];
 
     const byId = new Map<string, StoredAppointmentBooking>();
     for (const row of data) {

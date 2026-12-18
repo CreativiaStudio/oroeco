@@ -65,6 +65,9 @@ export async function POST(req: Request) {
           ? "test"
           : "prod"
         : mode;
+    if (mode === "prod" && itemEnv === "test") {
+      continue;
+    }
     const saved = await upsertSdiUpdateRecord(supabase, item, itemEnv);
     processed.push({
       providerDocId: Number(saved.provider_doc_id),

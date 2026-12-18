@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { parseFatturaPaXml } from "@/lib/fatturaPaParser";
 import type { getServiceSupabase } from "@/lib/supabase";
+import { fetchAllPaged } from "@/lib/supabasePagination";
 
 export type SdiEnvironment = "test" | "prod";
 
@@ -442,14 +443,24 @@ export async function computeNextInvoiceNumbers(
   const startDate = `${year}-01-01`;
   const endDate = `${year}-12-31`;
 
-  const { data } = await supabase
-    .from("oroeco_sdi_documents")
-    .select("doc_type, invoice_number, invoice_date, environment")
-    .eq("direction", "outbound")
-    .eq("environment", "prod")
-    .gte("invoice_date", startDate)
-    .lte("invoice_date", endDate)
-    .limit(1000);
+  const data = await fetchAllPaged<{
+    doc_type: string | null;
+    invoice_number: string | null;
+    invoice_date: string | null;
+    environment: string | null;
+  }>(
+    (from, to) =>
+      supabase
+        .from("oroeco_sdi_documents")
+        .select("doc_type, invoice_number, invoice_date, environment")
+        .eq("direction", "outbound")
+        .eq("environment", "prod")
+        .gte("invoice_date", startDate)
+        .lte("invoice_date", endDate)
+        .order("invoice_date", { ascending: true })
+        .range(from, to),
+    { label: "computeNextInvoiceNumbers" },
+  );
 
   let maxActive = 0;
   let lastActiveNumber: string | null = null;

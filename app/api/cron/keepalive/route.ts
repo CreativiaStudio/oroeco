@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
 import { timingSafeStringEqual } from "@/lib/adminAuth";
+import {
+  COLD_ARCHIVE_RETENTION_DAYS,
+  RAW_ANALYTICS_RETENTION_DAYS,
+  runColdArchiveCycle,
+} from "@/lib/coldArchive";
 import { getServiceSupabase } from "@/lib/supabase";
 
 /**
@@ -30,18 +35,33 @@ export async function GET(req: Request) {
       return NextResponse.json({ success: false, status: "error" }, { status: 500 });
     }
 
-    // Rotazione lossless notturna analytics: aggrega giorni conclusi e pota eventi raw > 30 giorni
+    // 1. Rotazione lossless notturna analytics: aggrega giorni conclusi e pota eventi raw > 14 giorni
+    let rolledUp: unknown = null;
     try {
-      const { error: rollupErr } = await supabase.rpc("oroeco_rollup_and_prune_analytics", {
-        p_keep_days: 30,
-      });
+      const { data: rollupData, error: rollupErr } = await supabase.rpc(
+        "oroeco_rollup_and_prune_analytics",
+        { p_keep_days: RAW_ANALYTICS_RETENTION_DAYS },
+      );
       if (rollupErr) {
         console.warn("[Supabase KeepAlive] Avviso rollup analytics:", rollupErr.message);
+      } else {
+        rolledUp = rollupData;
       }
     } catch (rollupEx) {
       console.warn(
         "[Supabase KeepAlive] Eccezione rollup analytics:",
         rollupEx instanceof Error ? rollupEx.message : rollupEx,
+      );
+    }
+
+    // 2. Cristallizzazione notturna su Cloudflare R2 (> 90 giorni) + potatura sicura Supabase
+    let coldArchived: unknown = null;
+    try {
+      coldArchived = await runColdArchiveCycle({ retentionDays: COLD_ARCHIVE_RETENTION_DAYS });
+    } catch (coldEx) {
+      console.warn(
+        "[Supabase KeepAlive] Avviso archivio freddo R2:",
+        coldEx instanceof Error ? coldEx.message : coldEx,
       );
     }
 
@@ -52,6 +72,8 @@ export async function GET(req: Request) {
         status: "healthy",
         timestamp: new Date().toISOString(),
         durationMs,
+        rolledUp,
+        coldArchived,
       },
       { headers: { "Cache-Control": "no-store" } },
     );
