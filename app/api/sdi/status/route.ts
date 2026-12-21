@@ -26,15 +26,35 @@ export async function GET(req: Request) {
 
   const summary = getSdiConfigSummary();
   const url = new URL(req.url);
+  if (url.searchParams.get("summaryOnly") === "1") {
+    return NextResponse.json({ ok: true, config: summary });
+  }
+
   const docId = url.searchParams.get("docId");
   const directionFilter = (url.searchParams.get("direction") || "all").trim().toLowerCase();
   const yearFilter = (url.searchParams.get("year") || "all").trim();
+  const dateFrom = (url.searchParams.get("dateFrom") || "").trim();
+  const dateTo = (url.searchParams.get("dateTo") || "").trim();
+  const docTypeFilter = (url.searchParams.get("docType") || "all").trim().toUpperCase();
+  const invoiceNumberFilter = (url.searchParams.get("invoiceNumber") || "").trim();
+  const counterpartyFilter = (url.searchParams.get("counterparty") || "").trim();
+  const sdiStatusFilter = (url.searchParams.get("sdiStatus") || "all").trim();
+  const sortFilter = (url.searchParams.get("sort") || "date_desc").trim().toLowerCase();
   const searchFilter = (url.searchParams.get("search") || "").trim();
   const envFilter = (url.searchParams.get("env") || "all").trim().toLowerCase();
+  const includeMeta = url.searchParams.get("includeMeta") !== "0";
   const rawLimit = Number.parseInt(url.searchParams.get("limit") || "50", 10);
   const rawOffset = Number.parseInt(url.searchParams.get("offset") || "0", 10);
   const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, rawLimit)) : 50;
   const offset = Number.isFinite(rawOffset) ? Math.max(0, rawOffset) : 0;
+
+  const cleanTerm = (raw: string) => raw.replace(/[%_*\\,()]/g, "").trim();
+  const isValidIsoDate = (raw: string): boolean => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+    const [y, m, d] = raw.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+  };
 
   try {
     const supabase = getServiceSupabase();
@@ -52,13 +72,40 @@ export async function GET(req: Request) {
       return NextResponse.json({ ok: true, config: summary, document: doc });
     }
 
-    // Filtered list query (avoid loading 200 heavy xml_content blobs unless explicitly viewing 1 doc)
+    // Filtered list query (avoid loading heavy xml_content blobs unless viewing 1 doc)
     let listQuery = supabase
       .from("oroeco_sdi_documents")
-      .select(DOC_SELECT, { count: "exact" })
-      .order("invoice_date", { ascending: false, nullsFirst: false })
-      .order("created_at", { ascending: false })
-      .range(offset, offset + limit - 1);
+      .select(DOC_SELECT, { count: "exact" });
+
+    switch (sortFilter) {
+      case "date_asc":
+        listQuery = listQuery
+          .order("invoice_date", { ascending: true, nullsFirst: false })
+          .order("created_at", { ascending: true });
+        break;
+      case "amount_desc":
+        listQuery = listQuery
+          .order("total_amount", { ascending: false, nullsFirst: false })
+          .order("invoice_date", { ascending: false, nullsFirst: false });
+        break;
+      case "amount_asc":
+        listQuery = listQuery
+          .order("total_amount", { ascending: true, nullsFirst: false })
+          .order("invoice_date", { ascending: false, nullsFirst: false });
+        break;
+      case "counterparty_asc":
+        listQuery = listQuery
+          .order("counterparty_name", { ascending: true, nullsFirst: false })
+          .order("invoice_date", { ascending: false, nullsFirst: false });
+        break;
+      default:
+        listQuery = listQuery
+          .order("invoice_date", { ascending: false, nullsFirst: false })
+          .order("created_at", { ascending: false });
+        break;
+    }
+
+    listQuery = listQuery.range(offset, offset + limit - 1);
 
     if (envFilter === "prod" || envFilter === "test") {
       listQuery = listQuery.eq("environment", envFilter);
@@ -72,17 +119,83 @@ export async function GET(req: Request) {
       listQuery = listQuery.in("doc_type", ["TD16", "TD17", "TD18", "TD19"]);
     }
 
-    if (/^\d{4}$/.test(yearFilter)) {
+    if (docTypeFilter && docTypeFilter !== "ALL") {
+      const safeDocType = docTypeFilter.replace(/[^A-Z0-9]/g, "");
+      if (safeDocType) {
+        listQuery = listQuery.eq("doc_type", safeDocType);
+      }
+    }
+
+    const hasDateFrom = isValidIsoDate(dateFrom);
+    const hasDateTo = isValidIsoDate(dateTo);
+    if (hasDateFrom || hasDateTo) {
+      if (hasDateFrom) listQuery = listQuery.gte("invoice_date", dateFrom);
+      if (hasDateTo) listQuery = listQuery.lte("invoice_date", dateTo);
+    } else if (/^\d{4}$/.test(yearFilter)) {
       listQuery = listQuery.gte("invoice_date", `${yearFilter}-01-01`).lte("invoice_date", `${yearFilter}-12-31`);
     }
 
+    const safeInvNum = cleanTerm(invoiceNumberFilter);
+    if (safeInvNum) {
+      listQuery = listQuery.or(
+        `invoice_number.ilike.%${safeInvNum}%,linked_doc_number.ilike.%${safeInvNum}%`,
+      );
+    }
+
+    const safeCounterparty = cleanTerm(counterpartyFilter);
+    if (safeCounterparty) {
+      listQuery = listQuery.or(
+        `counterparty_name.ilike.%${safeCounterparty}%,counterparty_vat.ilike.%${safeCounterparty}%`,
+      );
+    }
+
+    const statusLower = sdiStatusFilter.toLowerCase();
+    if (statusLower === "ok") {
+      listQuery = listQuery.in("sdi_status", ["CONS", "RICE", "ACCE", "DECO", "NONC"]);
+    } else if (statusLower === "pending") {
+      listQuery = listQuery.in("sdi_status", ["INVI", "ATT"]);
+    } else if (statusLower === "error") {
+      listQuery = listQuery.in("sdi_status", ["ERRO", "RIFI"]);
+    } else if (sdiStatusFilter && statusLower !== "all") {
+      const safeCode = sdiStatusFilter.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (safeCode) {
+        listQuery = listQuery.eq("sdi_status", safeCode);
+      }
+    }
+
     if (searchFilter) {
-      const escaped = searchFilter.replace(/[%_,]/g, "").trim();
+      const escaped = cleanTerm(searchFilter);
       if (escaped) {
         listQuery = listQuery.or(
-          `counterparty_name.ilike.%${escaped}%,counterparty_vat.ilike.%${escaped}%,invoice_number.ilike.%${escaped}%,linked_doc_number.ilike.%${escaped}%`,
+          `counterparty_name.ilike.%${escaped}%,counterparty_vat.ilike.%${escaped}%,invoice_number.ilike.%${escaped}%,linked_doc_number.ilike.%${escaped}%,doc_type.ilike.%${escaped}%,sdi_identificativo.ilike.%${escaped}%`,
         );
       }
+    }
+
+    if (!includeMeta) {
+      const listRes = await listQuery;
+      if (listRes.error) {
+        return NextResponse.json(
+          {
+            ok: false,
+            config: summary,
+            documents: [],
+            totalMatched: 0,
+            limit,
+            offset,
+            error: listRes.error.message,
+          },
+          { status: 500 },
+        );
+      }
+      return NextResponse.json({
+        ok: true,
+        config: summary,
+        documents: listRes.data || [],
+        totalMatched: listRes.count ?? (listRes.data || []).length,
+        limit,
+        offset,
+      });
     }
 
     const [

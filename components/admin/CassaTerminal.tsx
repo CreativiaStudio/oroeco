@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -89,6 +89,7 @@ export function CassaTerminal() {
 
   // Ricerca manuale
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [searchVisibleLimit, setSearchVisibleLimit] = useState(30);
 
   // Sconti negoziati
@@ -566,20 +567,28 @@ export function CassaTerminal() {
     ],
   );
 
+  const searchOptionsMap = useMemo(() => {
+    const map = new Map<Product, { extraText: string[]; variantCodes: Array<string | null | undefined> }>();
+    for (const p of liveProducts) {
+      const variants = getProductVariants(p);
+      map.set(p, {
+        extraText: variants.map((v) => v.label),
+        variantCodes: variants.map((v) => v.barcode),
+      });
+    }
+    return map;
+  }, [liveProducts]);
+
   useEffect(() => {
     setSearchVisibleLimit(30);
   }, [searchQuery]);
 
   const allSearchResults = useMemo(() => {
-    if (!searchQuery.trim()) return [];
-    return rankProductSearchMatches(liveProducts, searchQuery, (p) => {
-      const variants = getProductVariants(p);
-      return {
-        extraText: variants.map((v) => v.label),
-        variantCodes: variants.map((v) => v.barcode),
-      };
-    });
-  }, [searchQuery, liveProducts]);
+    if (!deferredSearchQuery.trim()) return [];
+    return rankProductSearchMatches(liveProducts, deferredSearchQuery, (p) =>
+      searchOptionsMap.get(p),
+    );
+  }, [deferredSearchQuery, liveProducts, searchOptionsMap]);
 
   const searchResults = useMemo(
     () => allSearchResults.slice(0, searchVisibleLimit),

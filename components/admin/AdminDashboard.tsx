@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -443,6 +443,219 @@ function EmptyRow({ colSpan, message }: { colSpan: number; message: string }) {
   );
 }
 
+interface IndexedProductEntry {
+  product: Product;
+  normBrandSlug: string;
+  normBrandName: string;
+  variantsCount: number;
+  searchOptions: {
+    extraText: string[];
+    variantCodes: Array<string | null | undefined>;
+  };
+}
+
+function normalizeBrandToken(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, "")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+interface InventoryProductRowProps {
+  product: Product;
+  quantity: number;
+  variantsCount: number;
+  isSelected: boolean;
+  isProcessing: boolean;
+  isStockUpdating: boolean;
+  onInspect: (product: Product) => void;
+  onToggleSelect: (id: string) => void;
+  onAdjustStock: (product: Product, delta: number) => void;
+  onToggleVisibility: (product: Product) => void;
+  onPrintLabel: (product: Product) => void;
+}
+
+const InventoryProductRow = memo(function InventoryProductRow({
+  product,
+  quantity,
+  variantsCount,
+  isSelected,
+  isProcessing,
+  isStockUpdating,
+  onInspect,
+  onToggleSelect,
+  onAdjustStock,
+  onToggleVisibility,
+  onPrintLabel,
+}: InventoryProductRowProps) {
+  const isApproved = product.approvalStatus === "approved";
+
+  return (
+    <tr
+      onClick={() => onInspect(product)}
+      className={cn(
+        "cursor-pointer align-middle transition-colors hover:bg-[#F8F7F4]/90",
+        isSelected
+          ? "bg-[#C5A059]/15 hover:bg-[#C5A059]/20"
+          : !isApproved && "bg-amber-50/15",
+      )}
+    >
+      <td className="w-9 px-2 py-2.5 text-center" onClick={(e) => e.stopPropagation()}>
+        <input
+          type="checkbox"
+          checked={isSelected}
+          onChange={() => onToggleSelect(product.id)}
+          aria-label={`Seleziona ${product.name}`}
+          className="h-4 w-4 rounded border-gray-300 text-gold focus:ring-gold cursor-pointer accent-[#C5A059]"
+        />
+      </td>
+      <td className="px-2.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {product.images && product.images[0] ? (
+            <SmartImage
+              src={product.images[0]}
+              alt={product.name}
+              sizes="80px"
+              className="h-10 w-10 shrink-0 rounded-sm border border-[#E5E0D5] object-cover"
+            />
+          ) : (
+            <div
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-sm border border-dashed border-[#E5E0D5] bg-pearl text-graphite-soft"
+              title="Articolo solo cassa banco"
+            >
+              <Store className="h-4 w-4" />
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <span className="block truncate text-[0.58rem] font-bold uppercase tracking-[0.12em] text-[#C5A059]">
+              {product.brand} · {product.subcategoryLabel}
+            </span>
+            <span className="block truncate font-medium text-ink" title={product.name}>
+              {product.name}
+            </span>
+            {variantsCount > 0 && (
+              <span className="mt-0.5 inline-flex items-center rounded-sm bg-[#F7F3EC] border border-[#E5E0D5] px-1.5 py-0.5 text-[0.55rem] font-bold uppercase tracking-wider text-[#8a795d]">
+                {variantsCount} varianti
+              </span>
+            )}
+          </div>
+        </div>
+      </td>
+      <td className="px-2 py-2.5">
+        <span className="block truncate font-mono text-[0.68rem] text-graphite" title={`SKU: ${product.sku}`}>
+          SKU: {product.sku}
+        </span>
+        <span className="flex items-center gap-1 font-mono text-[0.64rem] text-graphite-soft" title={product.barcode}>
+          <Barcode className="h-3 w-3 shrink-0" />
+          <span className="truncate">{product.barcode}</span>
+        </span>
+        {product.supplierName && (
+          <span className="block truncate text-[0.6rem] text-graphite-soft" title={product.supplierName}>
+            {product.supplierName}
+          </span>
+        )}
+      </td>
+      <td className="px-2 py-2.5 whitespace-nowrap">
+        {product.supplierCost ? (
+          <div>
+            <span className="block font-mono text-xs font-semibold text-graphite">
+              {formatPrice(product.supplierCost)}
+            </span>
+            <span className="block text-[0.6rem] text-graphite-soft">
+              Ric. {product.markupMultiplier ? `${product.markupMultiplier}x` : "2.2x"}
+            </span>
+          </div>
+        ) : (
+          <span className="text-xs text-graphite-soft">—</span>
+        )}
+      </td>
+      <td className="px-2 py-2.5 text-right whitespace-nowrap font-serif font-semibold text-ink">
+        {formatPrice(product.price)}
+      </td>
+      <td className="px-2 py-2.5 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+        <div className="flex flex-col items-center gap-1">
+          <StockBadge quantity={quantity} />
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onAdjustStock(product, -1)}
+              disabled={quantity <= 0 || isStockUpdating}
+              className="h-5 w-5 rounded border border-[#E5E0D5] bg-white text-[0.65rem] font-bold text-graphite hover:text-red-600 disabled:opacity-30 cursor-pointer"
+              title="-1 Scarico"
+            >
+              -
+            </button>
+            <span className="font-mono text-xs font-semibold text-ink min-w-[20px]">
+              {quantity}
+            </span>
+            <button
+              type="button"
+              onClick={() => onAdjustStock(product, 1)}
+              disabled={isStockUpdating}
+              className="h-5 w-5 rounded border border-emerald-200 bg-emerald-50 text-[0.65rem] font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-30 cursor-pointer"
+              title="+1 Carico"
+            >
+              +
+            </button>
+          </div>
+        </div>
+      </td>
+      <td className="px-2 py-2.5 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-center gap-1">
+          <button
+            type="button"
+            onClick={() => onToggleVisibility(product)}
+            disabled={isProcessing}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[0.66rem] font-semibold transition-all shadow-xs cursor-pointer",
+              isApproved
+                ? "border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                : "border border-gray-300 bg-gray-50 text-gray-600 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-800",
+            )}
+            title={
+              isApproved
+                ? "Attualmente ONLINE sul sito. Clicca per togliere dal sito e renderlo SOLO CASSA."
+                : "Attualmente SOLO CASSA (nascosto dal web). Clicca per PUBBLICARE online sull'e-commerce."
+            }
+          >
+            {isApproved ? (
+              <>
+                <Eye className="h-3 w-3 text-emerald-600" />
+                <span>Online</span>
+              </>
+            ) : (
+              <>
+                <EyeOff className="h-3 w-3 text-gray-400" />
+                <span>Solo Cassa</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onInspect(product)}
+            className="inline-flex h-6 w-6 xl:h-7 xl:w-7 items-center justify-center rounded-sm border border-[#E5E0D5] bg-white text-graphite transition-colors hover:border-[#C5A059] hover:text-[#C5A059] cursor-pointer"
+            title="Modifica dettagli, prezzi e attributi"
+          >
+            <Pencil className="h-3 w-3" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onPrintLabel(product)}
+            className="inline-flex h-6 w-6 xl:h-7 xl:w-7 items-center justify-center rounded-sm border border-[#E5E0D5] bg-white text-graphite transition-colors hover:border-[#012236] hover:text-[#012236] cursor-pointer"
+            title="Stampa etichetta gioiello / barcode"
+          >
+            <Printer className="h-3 w-3" />
+          </button>
+        </div>
+      </td>
+    </tr>
+  );
+});
+
 /* ==========================================================================
    Componente principale
    ========================================================================== */
@@ -487,9 +700,9 @@ export function AdminDashboard() {
     setInventoryError(msg);
   };
 
-  const refreshDbTransactions = async () => {
+  const refreshDbTransactions = useCallback(async () => {
     try {
-      const res = await fetch("/api/admin/products?include=transactions", {
+      const res = await fetch("/api/admin/products?only=transactions", {
         cache: "no-store",
       });
       const data = await res.json().catch(() => ({}));
@@ -500,7 +713,7 @@ export function AdminDashboard() {
     } catch {
       // Silenzioso: non interrompe l'azione principale
     }
-  };
+  }, []);
 
   // Caricamento asincrono prodotti reali e movimenti da Supabase
   const loadDbProducts = () => {
@@ -533,15 +746,18 @@ export function AdminDashboard() {
   // Usa prodotti da Supabase se disponibili, altrimenti fallback locale
   const allProducts = dbProducts.length > 0 ? dbProducts : products;
 
-  const stockFor = (product: Product): number => {
-    if (dbProducts.length > 0) {
+  const stockFor = useCallback(
+    (product: Product): number => {
+      if (dbProducts.length > 0) {
+        return product.stockQuantity;
+      }
+      if (liveStocks && typeof liveStocks[product.id] === "number") {
+        return liveStocks[product.id];
+      }
       return product.stockQuantity;
-    }
-    if (liveStocks && typeof liveStocks[product.id] === "number") {
-      return liveStocks[product.id];
-    }
-    return product.stockQuantity;
-  };
+    },
+    [dbProducts.length, liveStocks],
+  );
 
   /* -------------------------- Sezione: Panoramica ------------------------- */
 
@@ -585,11 +801,16 @@ export function AdminDashboard() {
   /* -------------------------- Sezione: Magazzino -------------------------- */
 
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const [categoryFilter, setCategoryFilter] = useState<"all" | ProductCategory>("all");
   const [brandFilter, setBrandFilter] = useState<string>("all");
   const [priceSort, setPriceSort] = useState<"default" | "price_asc" | "price_desc">("default");
   const [minPriceFilter, setMinPriceFilter] = useState("");
   const [maxPriceFilter, setMaxPriceFilter] = useState("");
+  const deferredMinPrice = useDeferredValue(minPriceFilter);
+  const deferredMaxPrice = useDeferredValue(maxPriceFilter);
+  const [inventoryPage, setInventoryPage] = useState(1);
+  const [inventoryPageSize, setInventoryPageSize] = useState(50);
   const [inventoryNotice, setInventoryNotice] = useState<string | null>(null);
 
   const cyclePriceSort = () => {
@@ -651,84 +872,135 @@ export function AdminDashboard() {
     return list.sort((a, b) => a.name.localeCompare(b.name, "it"));
   }, [allProducts, brands]);
 
-  const filteredProducts = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    const minVal = minPriceFilter.trim()
-      ? Number.parseFloat(minPriceFilter.replace(",", "."))
-      : Number.NaN;
-    const maxVal = maxPriceFilter.trim()
-      ? Number.parseFloat(maxPriceFilter.replace(",", "."))
-      : Number.NaN;
-
-    const filtered = allProducts.filter((product) => {
-      // Filtro Canale E-Commerce vs Solo Cassa
-      if (approvalTab === "online" && product.approvalStatus !== "approved") return false;
-      if (approvalTab === "cassa_only" && product.approvalStatus === "approved") return false;
-
-      if (categoryFilter !== "all" && product.category !== categoryFilter) return false;
-      if (brandFilter !== "all") {
-        const normFilter = brandFilter.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/&/g, "").replace(/[^a-z0-9]/g, "");
-        const normSlug = (product.brandSlug || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/&/g, "").replace(/[^a-z0-9]/g, "");
-        const normName = (product.brand || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/&/g, "").replace(/[^a-z0-9]/g, "");
-        const matches =
-          product.brandSlug === brandFilter ||
-          product.brand === brandFilter ||
-          normSlug === normFilter ||
-          normName === normFilter;
-        if (!matches) return false;
-      }
-
-      if (Number.isFinite(minVal) && product.price < minVal) return false;
-      if (Number.isFinite(maxVal) && product.price > maxVal) return false;
-
-      if (!needle) return true;
+  // Pre-indicizzazione una tantum del catalogo per filtraggio istantaneo a ogni tasto
+  const indexedProducts = useMemo<IndexedProductEntry[]>(() => {
+    return allProducts.map((product) => {
+      const variants = getProductVariants(product);
       const priceFixed = product.price.toFixed(2);
       const priceComma = priceFixed.replace(".", ",");
       const priceRaw = String(product.price);
       const priceRawComma = priceRaw.replace(".", ",");
-      const variants = getProductVariants(product);
-      return matchesProductSearch(product, query, {
-        extraText: [
-          priceFixed,
-          priceComma,
-          priceRaw,
-          priceRawComma,
-          ...variants.map((v) => v.label),
-        ],
-        variantCodes: variants.map((v) => v.barcode),
-      });
+      return {
+        product,
+        normBrandSlug: normalizeBrandToken(product.brandSlug || ""),
+        normBrandName: normalizeBrandToken(product.brand || ""),
+        variantsCount: variants.length,
+        searchOptions: {
+          extraText: [
+            priceFixed,
+            priceComma,
+            priceRaw,
+            priceRawComma,
+            ...variants.map((v) => v.label),
+          ],
+          variantCodes: variants.map((v) => v.barcode),
+        },
+      };
+    });
+  }, [allProducts]);
+
+  const filteredEntries = useMemo(() => {
+    const rawQuery = deferredQuery.trim();
+    const needle = rawQuery.toLowerCase();
+    const minVal = deferredMinPrice.trim()
+      ? Number.parseFloat(deferredMinPrice.replace(",", "."))
+      : Number.NaN;
+    const maxVal = deferredMaxPrice.trim()
+      ? Number.parseFloat(deferredMaxPrice.replace(",", "."))
+      : Number.NaN;
+    const normFilter = brandFilter !== "all" ? normalizeBrandToken(brandFilter) : "";
+
+    const filtered = indexedProducts.filter((entry) => {
+      const { product } = entry;
+      if (approvalTab === "online" && product.approvalStatus !== "approved") return false;
+      if (approvalTab === "cassa_only" && product.approvalStatus === "approved") return false;
+      if (categoryFilter !== "all" && product.category !== categoryFilter) return false;
+      if (brandFilter !== "all") {
+        const matches =
+          product.brandSlug === brandFilter ||
+          product.brand === brandFilter ||
+          entry.normBrandSlug === normFilter ||
+          entry.normBrandName === normFilter;
+        if (!matches) return false;
+      }
+      if (Number.isFinite(minVal) && product.price < minVal) return false;
+      if (Number.isFinite(maxVal) && product.price > maxVal) return false;
+      if (!needle) return true;
+      return matchesProductSearch(product, rawQuery, entry.searchOptions);
     });
 
     if (priceSort === "price_asc") {
-      return [...filtered].sort((a, b) => a.price - b.price);
+      return [...filtered].sort((a, b) => a.product.price - b.product.price);
     }
     if (priceSort === "price_desc") {
-      return [...filtered].sort((a, b) => b.price - a.price);
+      return [...filtered].sort((a, b) => b.product.price - a.product.price);
     }
     return filtered;
-  }, [allProducts, query, categoryFilter, brandFilter, approvalTab, minPriceFilter, maxPriceFilter, priceSort]);
+  }, [
+    indexedProducts,
+    deferredQuery,
+    categoryFilter,
+    brandFilter,
+    approvalTab,
+    deferredMinPrice,
+    deferredMaxPrice,
+    priceSort,
+  ]);
+
+  const filteredProducts = useMemo(
+    () => filteredEntries.map((entry) => entry.product),
+    [filteredEntries],
+  );
+
+  // Reset pagina corrente al cambio di filtri, ricerca o ordinamento
+  useEffect(() => {
+    setInventoryPage(1);
+  }, [query, categoryFilter, brandFilter, approvalTab, minPriceFilter, maxPriceFilter, priceSort, inventoryPageSize]);
+
+  const totalInventoryPages = Math.max(1, Math.ceil(filteredEntries.length / inventoryPageSize));
+  const safeInventoryPage = Math.min(inventoryPage, totalInventoryPages);
+  const pageStartIndex = (safeInventoryPage - 1) * inventoryPageSize;
+  const paginatedEntries = useMemo(
+    () => filteredEntries.slice(pageStartIndex, pageStartIndex + inventoryPageSize),
+    [filteredEntries, pageStartIndex, inventoryPageSize],
+  );
+  const pageEndIndex = Math.min(filteredEntries.length, pageStartIndex + paginatedEntries.length);
 
   // Selezione multipla per modifiche massive (es. 30 prodotti in Solo Cassa)
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [batchProcessing, setBatchProcessing] = useState(false);
 
-  const handleToggleSelect = (id: string) => {
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const approvingIdSet = useMemo(() => new Set(approvingIds), [approvingIds]);
+  const stockUpdatingIdSet = useMemo(() => new Set(stockUpdatingIds), [stockUpdatingIds]);
+  const stockUpdatingIdSetRef = useRef(stockUpdatingIdSet);
+  stockUpdatingIdSetRef.current = stockUpdatingIdSet;
+  const stockForRef = useRef(stockFor);
+  stockForRef.current = stockFor;
+
+  const handleToggleSelect = useCallback((id: string) => {
     setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
-  };
+  }, []);
 
-  const allFilteredSelected =
-    filteredProducts.length > 0 &&
-    filteredProducts.every((p) => selectedIds.includes(p.id));
+  const allPageSelected =
+    paginatedEntries.length > 0 &&
+    paginatedEntries.every((entry) => selectedIdSet.has(entry.product.id));
 
-  const handleToggleSelectAll = () => {
-    if (allFilteredSelected) {
-      setSelectedIds([]);
+  const handleToggleSelectPage = useCallback(() => {
+    const pageIds = paginatedEntries.map((entry) => entry.product.id);
+    if (allPageSelected) {
+      const pageSet = new Set(pageIds);
+      setSelectedIds((prev) => prev.filter((id) => !pageSet.has(id)));
     } else {
-      setSelectedIds(filteredProducts.map((p) => p.id));
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])));
     }
-  };
+  }, [paginatedEntries, allPageSelected]);
+
+  const handleSelectAllFiltered = useCallback(() => {
+    setSelectedIds(filteredProducts.map((p) => p.id));
+  }, [filteredProducts]);
 
   const handleBatchSetStatus = async (status: "approved" | "rejected") => {
     if (selectedIds.length === 0) return;
@@ -769,7 +1041,7 @@ export function AdminDashboard() {
   };
 
   // Handler toggle visibilità 1-click (Online E-Commerce ↔ Solo Cassa Banco)
-  const handleToggleVisibility = async (product: Product) => {
+  const handleToggleVisibility = useCallback(async (product: Product) => {
     const isCurrentlyOnline = product.approvalStatus === "approved";
     const nextStatus = isCurrentlyOnline ? "rejected" : "approved";
 
@@ -798,7 +1070,7 @@ export function AdminDashboard() {
     } finally {
       setApprovingIds((prev) => prev.filter((id) => id !== product.id));
     }
-  };
+  }, []);
 
   // Handler approvazione singolo
   const handleApproveProduct = async (product: Product) => {
@@ -970,8 +1242,8 @@ export function AdminDashboard() {
     }
   };
 
-  const handleAdjustStock = async (product: Product, delta: number) => {
-    if (stockUpdatingIds.includes(product.id)) return;
+  const handleAdjustStock = useCallback(async (product: Product, delta: number) => {
+    if (stockUpdatingIdSetRef.current.has(product.id)) return;
     if (hasProductVariants(product)) {
       setInspectingProduct(product);
       showInventoryNotice(
@@ -979,7 +1251,7 @@ export function AdminDashboard() {
       );
       return;
     }
-    const currentQty = stockFor(product);
+    const currentQty = stockForRef.current(product);
     if (delta < 0 && currentQty <= 0) {
       showInventoryNotice(
         `Impossibile scaricare ${product.name}: giacenza già a zero.`,
@@ -1022,7 +1294,11 @@ export function AdminDashboard() {
     } finally {
       setStockUpdatingIds((prev) => prev.filter((id) => id !== product.id));
     }
-  };
+  }, [refreshDbTransactions]);
+
+  const handlePrintSingleLabel = useCallback((product: Product) => {
+    setLabelPrinterProducts([product]);
+  }, []);
 
   /* -------------------------- Sezione: Fatture & Ordini Reali --------------- */
 
@@ -1047,7 +1323,7 @@ export function AdminDashboard() {
       const [invRes, crmRes, sdiRes] = await Promise.all([
         fetch("/api/admin/invoices", { cache: "no-store" }),
         fetch("/api/admin/crm", { cache: "no-store" }),
-        fetch("/api/sdi/status", { cache: "no-store" }),
+        fetch("/api/sdi/status?summaryOnly=1", { cache: "no-store" }),
       ]);
 
       if (sdiRes.ok) {
@@ -1848,11 +2124,11 @@ export function AdminDashboard() {
                           <th className="w-9 px-2 py-3 text-center">
                             <input
                               type="checkbox"
-                              checked={allFilteredSelected}
-                              onChange={handleToggleSelectAll}
-                              aria-label="Seleziona tutti i prodotti filtrati"
+                              checked={allPageSelected}
+                              onChange={handleToggleSelectPage}
+                              aria-label="Seleziona i prodotti della pagina corrente"
                               className="h-4 w-4 rounded border-gray-300 text-gold focus:ring-gold cursor-pointer accent-[#C5A059]"
-                              title={allFilteredSelected ? "Deseleziona tutti" : "Seleziona tutti i filtrati"}
+                              title={allPageSelected ? "Deseleziona pagina corrente" : "Seleziona pagina corrente"}
                             />
                           </th>
                           <th className="px-2.5 py-3 font-semibold">Articolo</th>
@@ -1885,186 +2161,93 @@ export function AdminDashboard() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#EFEAE0]">
-                        {filteredProducts.length === 0 ? (
+                        {paginatedEntries.length === 0 ? (
                           <EmptyRow
                             colSpan={7}
                             message="Nessun articolo corrisponde ai filtri selezionati."
                           />
                         ) : (
-                          filteredProducts.map((product) => {
-                            const quantity = stockFor(product);
-                            const isApproved = product.approvalStatus === "approved";
-                            const isProcessing = approvingIds.includes(product.id);
-                            const isStockUpdating = stockUpdatingIds.includes(product.id);
-                            const isSelected = selectedIds.includes(product.id);
-
-                            return (
-                              <tr
-                                key={product.id}
-                                onClick={() => setInspectingProduct(product)}
-                                className={cn(
-                                  "cursor-pointer align-middle transition-colors hover:bg-[#F8F7F4]/90",
-                                  isSelected
-                                    ? "bg-[#C5A059]/15 hover:bg-[#C5A059]/20"
-                                    : !isApproved && "bg-amber-50/15"
-                                )}
-                              >
-                                <td className="w-9 px-2 py-2.5 text-center" onClick={(e) => e.stopPropagation()}>
-                                  <input
-                                    type="checkbox"
-                                    checked={isSelected}
-                                    onChange={() => handleToggleSelect(product.id)}
-                                    aria-label={`Seleziona ${product.name}`}
-                                    className="h-4 w-4 rounded border-gray-300 text-gold focus:ring-gold cursor-pointer accent-[#C5A059]"
-                                  />
-                                </td>
-                                <td className="px-2.5 py-2.5">
-                                  <div className="flex min-w-0 items-center gap-2.5">
-                                    {product.images && product.images[0] ? (
-                                      <SmartImage
-                                        src={product.images[0]}
-                                        alt={product.name}
-                                        sizes="80px"
-                                        className="h-10 w-10 shrink-0 rounded-sm border border-[#E5E0D5] object-cover"
-                                      />
-                                    ) : (
-                                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-sm border border-dashed border-[#E5E0D5] bg-pearl text-graphite-soft" title="Articolo solo cassa banco">
-                                        <Store className="h-4 w-4" />
-                                      </div>
-                                    )}
-                                    <div className="min-w-0 flex-1">
-                                      <span className="block truncate text-[0.58rem] font-bold uppercase tracking-[0.12em] text-[#C5A059]">
-                                        {product.brand} · {product.subcategoryLabel}
-                                      </span>
-                                      <span className="block truncate font-medium text-ink" title={product.name}>
-                                        {product.name}
-                                      </span>
-                                      {hasProductVariants(product) && (
-                                        <span className="mt-0.5 inline-flex items-center rounded-sm bg-[#F7F3EC] border border-[#E5E0D5] px-1.5 py-0.5 text-[0.55rem] font-bold uppercase tracking-wider text-[#8a795d]">
-                                          {getProductVariants(product).length} varianti
-                                        </span>
-                                      )}
-                                    </div>
-                                  </div>
-                                </td>
-                                <td className="px-2 py-2.5">
-                                  <span className="block truncate font-mono text-[0.68rem] text-graphite" title={`SKU: ${product.sku}`}>
-                                    SKU: {product.sku}
-                                  </span>
-                                  <span className="flex items-center gap-1 font-mono text-[0.64rem] text-graphite-soft" title={product.barcode}>
-                                    <Barcode className="h-3 w-3 shrink-0" />
-                                    <span className="truncate">{product.barcode}</span>
-                                  </span>
-                                  {product.supplierName && (
-                                    <span className="block truncate text-[0.6rem] text-graphite-soft" title={product.supplierName}>
-                                      {product.supplierName}
-                                    </span>
-                                  )}
-                                </td>
-                                <td className="px-2 py-2.5 whitespace-nowrap">
-                                  {product.supplierCost ? (
-                                    <div>
-                                      <span className="block font-mono text-xs font-semibold text-graphite">
-                                        {formatPrice(product.supplierCost)}
-                                      </span>
-                                      <span className="block text-[0.6rem] text-graphite-soft">
-                                        Ric. {product.markupMultiplier ? `${product.markupMultiplier}x` : "2.2x"}
-                                      </span>
-                                    </div>
-                                  ) : (
-                                    <span className="text-xs text-graphite-soft">—</span>
-                                  )}
-                                </td>
-                                <td className="px-2 py-2.5 text-right whitespace-nowrap font-serif font-semibold text-ink">
-                                  {formatPrice(product.price)}
-                                </td>
-                                <td className="px-2 py-2.5 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                                  <div className="flex flex-col items-center gap-1">
-                                    <StockBadge quantity={quantity} />
-                                    <div className="flex items-center gap-1">
-                                      <button
-                                        type="button"
-                                        onClick={() => handleAdjustStock(product, -1)}
-                                        disabled={quantity <= 0 || isStockUpdating}
-                                        className="h-5 w-5 rounded border border-[#E5E0D5] bg-white text-[0.65rem] font-bold text-graphite hover:text-red-600 disabled:opacity-30 cursor-pointer"
-                                        title="-1 Scarico"
-                                      >
-                                        -
-                                      </button>
-                                      <span className="font-mono text-xs font-semibold text-ink min-w-[20px]">
-                                        {quantity}
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleAdjustStock(product, 1)}
-                                        disabled={isStockUpdating}
-                                        className="h-5 w-5 rounded border border-emerald-200 bg-emerald-50 text-[0.65rem] font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-30 cursor-pointer"
-                                        title="+1 Carico"
-                                      >
-                                        +
-                                      </button>
-                                    </div>
-                                  </div>
-                                </td>
-                                <td className="px-2 py-2.5 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                                  <div className="flex items-center justify-center gap-1">
-                                    {/* Toggle 1-Click Visibilità Web / Solo Cassa */}
-                                    <button
-                                      type="button"
-                                      onClick={() => handleToggleVisibility(product)}
-                                      disabled={isProcessing}
-                                      className={cn(
-                                        "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[0.66rem] font-semibold transition-all shadow-xs cursor-pointer",
-                                        isApproved
-                                          ? "border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                                          : "border border-gray-300 bg-gray-50 text-gray-600 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-800"
-                                      )}
-                                      title={
-                                        isApproved
-                                          ? "Attualmente ONLINE sul sito. Clicca per togliere dal sito e renderlo SOLO CASSA."
-                                          : "Attualmente SOLO CASSA (nascosto dal web). Clicca per PUBBLICARE online sull'e-commerce."
-                                      }
-                                    >
-                                      {isApproved ? (
-                                        <>
-                                          <Eye className="h-3 w-3 text-emerald-600" />
-                                          <span>Online</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <EyeOff className="h-3 w-3 text-gray-400" />
-                                          <span>Solo Cassa</span>
-                                        </>
-                                      )}
-                                    </button>
-
-                                    {/* Modifica Scheda Dettagli */}
-                                    <button
-                                      type="button"
-                                      onClick={() => setInspectingProduct(product)}
-                                      className="inline-flex h-6 w-6 xl:h-7 xl:w-7 items-center justify-center rounded-sm border border-[#E5E0D5] bg-white text-graphite transition-colors hover:border-[#C5A059] hover:text-[#C5A059] cursor-pointer"
-                                      title="Modifica dettagli, prezzi e attributi"
-                                    >
-                                      <Pencil className="h-3 w-3" />
-                                    </button>
-
-                                    {/* Stampa Etichetta Barcode */}
-                                    <button
-                                      type="button"
-                                      onClick={() => setLabelPrinterProducts([product])}
-                                      className="inline-flex h-6 w-6 xl:h-7 xl:w-7 items-center justify-center rounded-sm border border-[#E5E0D5] bg-white text-graphite transition-colors hover:border-[#012236] hover:text-[#012236] cursor-pointer"
-                                      title="Stampa etichetta gioiello / barcode"
-                                    >
-                                      <Printer className="h-3 w-3" />
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })
+                          paginatedEntries.map((entry) => (
+                            <InventoryProductRow
+                              key={entry.product.id}
+                              product={entry.product}
+                              quantity={stockFor(entry.product)}
+                              variantsCount={entry.variantsCount}
+                              isSelected={selectedIdSet.has(entry.product.id)}
+                              isProcessing={approvingIdSet.has(entry.product.id)}
+                              isStockUpdating={stockUpdatingIdSet.has(entry.product.id)}
+                              onInspect={setInspectingProduct}
+                              onToggleSelect={handleToggleSelect}
+                              onAdjustStock={handleAdjustStock}
+                              onToggleVisibility={handleToggleVisibility}
+                              onPrintLabel={handlePrintSingleLabel}
+                            />
+                          ))
                         )}
                       </tbody>
                     </table>
+                  </div>
+
+                  {/* Paginazione tabella Magazzino (rende istantanea la ricerca su migliaia di articoli) */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E5E0D5] bg-[#FAF9F5] px-4 py-3 text-xs text-graphite">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span>
+                        {filteredEntries.length === 0
+                          ? "0 articoli"
+                          : `Mostrando ${pageStartIndex + 1}–${pageEndIndex} di ${filteredEntries.length} articoli`}
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 text-[0.68rem] text-graphite-soft">
+                        <span>Righe:</span>
+                        <select
+                          value={inventoryPageSize}
+                          onChange={(e) => setInventoryPageSize(Number(e.target.value))}
+                          className="h-7 rounded-sm border border-[#E5E0D5] bg-white px-2 text-xs text-ink outline-none focus:border-[#C5A059]"
+                        >
+                          <option value={50}>50</option>
+                          <option value={100}>100</option>
+                          <option value={200}>200</option>
+                        </select>
+                      </label>
+                    </div>
+                    {totalInventoryPages > 1 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={safeInventoryPage <= 1}
+                          onClick={() => setInventoryPage(1)}
+                          className="rounded-sm border border-[#E5E0D5] bg-white px-2.5 py-1 text-[0.68rem] font-semibold disabled:opacity-40 cursor-pointer"
+                        >
+                          Prima
+                        </button>
+                        <button
+                          type="button"
+                          disabled={safeInventoryPage <= 1}
+                          onClick={() => setInventoryPage(Math.max(1, safeInventoryPage - 1))}
+                          className="rounded-sm border border-[#E5E0D5] bg-white px-2.5 py-1 text-[0.68rem] font-semibold disabled:opacity-40 cursor-pointer"
+                        >
+                          Precedente
+                        </button>
+                        <span className="px-2 font-mono text-[0.7rem] text-ink">
+                          Pagina {safeInventoryPage} / {totalInventoryPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safeInventoryPage >= totalInventoryPages}
+                          onClick={() => setInventoryPage(Math.min(totalInventoryPages, safeInventoryPage + 1))}
+                          className="rounded-sm border border-[#E5E0D5] bg-white px-2.5 py-1 text-[0.68rem] font-semibold disabled:opacity-40 cursor-pointer"
+                        >
+                          Successiva
+                        </button>
+                        <button
+                          type="button"
+                          disabled={safeInventoryPage >= totalInventoryPages}
+                          onClick={() => setInventoryPage(totalInventoryPages)}
+                          className="rounded-sm border border-[#E5E0D5] bg-white px-2.5 py-1 text-[0.68rem] font-semibold disabled:opacity-40 cursor-pointer"
+                        >
+                          Ultima
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </Card>
               </div>
@@ -2544,6 +2727,16 @@ export function AdminDashboard() {
               <span className="text-xs font-medium text-white/90">
                 {selectedIds.length === 1 ? "selezionato" : "selezionati"}
               </span>
+              {filteredProducts.length > paginatedEntries.length &&
+                filteredProducts.some((p) => !selectedIdSet.has(p.id)) && (
+                <button
+                  type="button"
+                  onClick={handleSelectAllFiltered}
+                  className="ml-1 text-[0.68rem] font-semibold text-[#E2C992] underline underline-offset-2 hover:text-white cursor-pointer"
+                >
+                  Seleziona tutti ({filteredProducts.length})
+                </button>
+              )}
             </div>
 
             {/* Metti in Solo Cassa */}

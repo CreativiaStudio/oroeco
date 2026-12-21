@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   ChevronDown,
   Heart,
@@ -154,15 +154,18 @@ function openAccountDrawer() {
   window.dispatchEvent(new CustomEvent("oroeco_open_account"));
 }
 
+const SEARCH_PREVIEW_LIMIT = 6;
+
 export function Header() {
   const pathname = usePathname();
+  const router = useRouter();
   const [mounted, setMounted] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [visibleLimit, setVisibleLimit] = useState(24);
+  const deferredQuery = useDeferredValue(query);
   const [liveProducts, setLiveProducts] = useState<Product[] | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -223,29 +226,60 @@ export function Header() {
       .catch(() => setLiveProducts([]));
   }, [searchOpen, liveProducts]);
 
-  useEffect(() => {
-    setVisibleLimit(24);
-  }, [query, searchOpen]);
-
-  const allResults = useMemo(() => {
-    if (!liveProducts) return [];
-    const q = query.trim();
-    if (!q) return liveProducts.filter((p) => p.isFeatured).slice(0, 6);
-    return rankProductSearchMatches(liveProducts, q, (p) => {
-      const variants = getProductVariants(p);
-      return {
+  const searchOptionsMap = useMemo(() => {
+    if (!liveProducts) return null;
+    const map = new Map<
+      Product,
+      { includeTags: boolean; extraText: string[]; variantCodes: Array<string | null | undefined> }
+    >();
+    for (const product of liveProducts) {
+      const variants = getProductVariants(product);
+      map.set(product, {
         includeTags: true,
         extraText: variants.map((v) => v.label),
         variantCodes: variants.map((v) => v.barcode),
-      };
-    });
-  }, [query, liveProducts]);
+      });
+    }
+    return map;
+  }, [liveProducts]);
 
-  const visibleResults = useMemo(() => {
+  const deferredTrimmedQuery = deferredQuery.trim();
+  const isSearchStale = query.trim() !== deferredTrimmedQuery;
+
+  const allResults = useMemo(() => {
+    if (!searchOptionsMap || !liveProducts) return [];
+    if (!deferredTrimmedQuery) return liveProducts.filter((p) => p.isFeatured).slice(0, SEARCH_PREVIEW_LIMIT);
+    return rankProductSearchMatches(liveProducts, deferredTrimmedQuery, (p) => searchOptionsMap.get(p));
+  }, [deferredTrimmedQuery, searchOptionsMap, liveProducts]);
+
+  const trimmedQuery = query.trim();
+  const searchResultsHref = trimmedQuery
+    ? `/ricerca?q=${encodeURIComponent(trimmedQuery)}`
+    : "/ricerca";
+
+  const previewResults = useMemo(
+    () => allResults.slice(0, SEARCH_PREVIEW_LIMIT),
+    [allResults],
+  );
+
+  const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     const q = query.trim();
-    if (!q) return allResults;
-    return allResults.slice(0, visibleLimit);
-  }, [allResults, query, visibleLimit]);
+    if (!q) return;
+    setSearchOpen(false);
+    router.push(`/ricerca?q=${encodeURIComponent(q)}`);
+  };
+
+  const handleSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "Enter") return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      event.preventDefault();
+      return;
+    }
+    if (!query.trim()) {
+      event.preventDefault();
+    }
+  };
   const activeMenu = mainNav.find((item) => item.label === openMenu) ?? null;
 
   const iconButton = cn(
@@ -377,27 +411,54 @@ export function Header() {
             className="absolute inset-0 bg-ink/40 backdrop-blur-sm"
           />
           <div className="relative mx-auto mt-[10vh] w-[92%] max-w-2xl overflow-hidden rounded-md border border-line bg-white shadow-[0_40px_90px_-40px_rgba(10,10,10,0.5)]">
-            <div className="flex items-center gap-3 border-b border-line px-5">
-              <Search className="h-5 w-5 text-gold" strokeWidth={1.6} />
-              <input
-                autoFocus
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Cerca un gioiello, un marchio, un codice…"
-                className="h-16 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-graphite-soft"
-              />
-              <button
-                type="button"
-                onClick={() => setSearchOpen(false)}
-                aria-label="Chiudi"
-                className="text-graphite-soft transition-colors hover:text-ink"
+            <search>
+              <form
+                action="/ricerca"
+                method="GET"
+                onSubmit={handleSearchSubmit}
+                className="flex items-center gap-3 border-b border-line px-5"
               >
-                <X className="h-5 w-5" strokeWidth={1.6} />
-              </button>
-            </div>
+                <Search className="h-5 w-5 shrink-0 text-gold" strokeWidth={1.6} />
+                <label htmlFor="header-search-input" className="sr-only">
+                  Cerca un gioiello, un marchio o un codice
+                </label>
+                <input
+                  id="header-search-input"
+                  name="q"
+                  type="search"
+                  autoFocus
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  enterKeyHint="search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={handleSearchKeyDown}
+                  placeholder="Cerca un gioiello, un marchio, un codice…"
+                  className="h-16 min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-graphite-soft"
+                />
+                {trimmedQuery ? (
+                  <button
+                    type="submit"
+                    className="shrink-0 rounded-sm bg-[#012236] px-3.5 py-2 text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-white transition-colors hover:bg-gold"
+                  >
+                    Cerca
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(false)}
+                  aria-label="Chiudi"
+                  className="shrink-0 text-graphite-soft transition-colors hover:text-ink"
+                >
+                  <X className="h-5 w-5" strokeWidth={1.6} />
+                </button>
+              </form>
+            </search>
 
             <div className="max-h-[60vh] overflow-y-auto">
-              {query.trim() === "" ? (
+              {trimmedQuery === "" ? (
                 <div className="px-5 py-8 text-sm text-graphite-soft">
                   <p className="eyebrow mb-3">Ricerche rapide</p>
                   <div className="flex flex-wrap gap-2">
@@ -415,34 +476,32 @@ export function Header() {
                     )}
                   </div>
                 </div>
-              ) : liveProducts === null ? (
+              ) : liveProducts === null || isSearchStale ? (
                 <p className="px-5 py-10 text-center text-sm text-graphite-soft">
                   Ricerca nel catalogo in corso…
                 </p>
               ) : allResults.length === 0 ? (
                 <p className="px-5 py-10 text-center text-sm text-graphite-soft">
-                  Nessun risultato per «{query}».
+                  Nessun risultato per «{deferredTrimmedQuery}».
                 </p>
               ) : (
                 <>
-                  <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-pearl/95 px-5 py-2.5 text-[0.7rem] uppercase tracking-[0.14em] text-graphite-soft backdrop-blur-sm">
+                  <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-line bg-pearl/95 px-5 py-2.5 text-[0.7rem] uppercase tracking-[0.14em] text-graphite-soft backdrop-blur-sm">
                     <span>
-                      {allResults.length > visibleResults.length
-                        ? `Mostrando ${visibleResults.length} di ${allResults.length} risultati`
+                      {allResults.length > SEARCH_PREVIEW_LIMIT
+                        ? `Anteprima ${previewResults.length} di ${allResults.length} risultati · Premi Invio per tutti`
                         : `${allResults.length} risultat${allResults.length === 1 ? "o" : "i"}`}
                     </span>
-                    {allResults.length > visibleResults.length ? (
-                      <button
-                        type="button"
-                        onClick={() => setVisibleLimit(allResults.length)}
-                        className="font-semibold text-gold transition-colors hover:text-ink"
-                      >
-                        Mostra tutti
-                      </button>
-                    ) : null}
+                    <Link
+                      href={searchResultsHref}
+                      onClick={() => setSearchOpen(false)}
+                      className="shrink-0 font-semibold text-gold transition-colors hover:text-ink"
+                    >
+                      Apri griglia →
+                    </Link>
                   </div>
                   <ul className="divide-y divide-line">
-                    {visibleResults.map((product) => (
+                    {previewResults.map((product) => (
                       <li key={product.id}>
                         <Link
                           href={`/prodotto/${product.slug}`}
@@ -478,17 +537,17 @@ export function Header() {
                       </li>
                     ))}
                   </ul>
-                  {allResults.length > visibleResults.length ? (
-                    <div className="border-t border-line bg-pearl/60 px-5 py-3 text-center">
-                      <button
-                        type="button"
-                        onClick={() => setVisibleLimit(allResults.length)}
-                        className="inline-flex items-center justify-center rounded-sm border border-gold px-4 py-2 text-xs font-semibold uppercase tracking-[0.16em] text-gold transition-colors hover:bg-gold hover:text-white"
-                      >
-                        Mostra tutti i {allResults.length} risultati
-                      </button>
-                    </div>
-                  ) : null}
+                  <div className="border-t border-line bg-pearl/70 px-5 py-3.5 text-center">
+                    <Link
+                      href={searchResultsHref}
+                      onClick={() => setSearchOpen(false)}
+                      className="inline-flex items-center justify-center rounded-sm bg-[#012236] px-5 py-2.5 text-xs font-semibold uppercase tracking-[0.16em] text-white transition-colors hover:bg-gold"
+                    >
+                      {allResults.length > SEARCH_PREVIEW_LIMIT
+                        ? `Vedi tutti i ${allResults.length} articoli →`
+                        : `Apri griglia articoli (${allResults.length}) →`}
+                    </Link>
+                  </div>
                 </>
               )}
             </div>

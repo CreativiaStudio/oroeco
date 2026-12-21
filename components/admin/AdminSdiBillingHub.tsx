@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -142,6 +142,32 @@ const YEAR_OPTIONS = [
   ...Array.from({ length: MAX_ARCHIVE_YEAR - 2020 + 1 }, (_, i) => String(MAX_ARCHIVE_YEAR - i)),
 ];
 
+const DOC_TYPE_OPTIONS = [
+  { value: "all", label: "Tutti i tipi" },
+  { value: "TD01", label: "TD01 · Fattura" },
+  { value: "TD04", label: "TD04 · Nota di credito" },
+  { value: "TD16", label: "TD16 · Reverse charge IT" },
+  { value: "TD17", label: "TD17 · Servizi estero" },
+  { value: "TD18", label: "TD18 · Beni UE" },
+  { value: "TD19", label: "TD19 · Beni extra-UE" },
+  { value: "TD24", label: "TD24 · Fattura differita" },
+];
+
+const SDI_STATUS_OPTIONS = [
+  { value: "all", label: "Tutti gli stati" },
+  { value: "ok", label: "Consegnate / Accettate" },
+  { value: "pending", label: "Inviate / In attesa" },
+  { value: "error", label: "Errori / Rifiutate" },
+];
+
+const SDI_SORT_OPTIONS = [
+  { value: "date_desc", label: "Data: più recenti" },
+  { value: "date_asc", label: "Data: più vecchie" },
+  { value: "amount_desc", label: "Importo: decrescente" },
+  { value: "amount_asc", label: "Importo: crescente" },
+  { value: "counterparty_asc", label: "Controparte: A–Z" },
+];
+
 const EMPTY_FOREIGN_FORM: ForeignSelfInvoiceInput & { isStorno: boolean; causale: string } = {
   docType: "TD18",
   invoiceNumber: "41/RC",
@@ -246,9 +272,25 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
 
   const [dirFilter, setDirFilter] = useState<DirectionFilter>("all");
   const [yearFilter, setYearFilter] = useState<string>(String(MAX_ARCHIVE_YEAR));
+  const [dateFrom, setDateFrom] = useState<string>("");
+  const [dateTo, setDateTo] = useState<string>("");
+  const [docTypeFilter, setDocTypeFilter] = useState<string>("all");
+  const [sdiStatusFilter, setSdiStatusFilter] = useState<string>("all");
+  const [sortFilter, setSortFilter] = useState<string>("date_desc");
+  const [invoiceNumberFilter, setInvoiceNumberFilter] = useState<string>("");
+  const [counterpartyFilter, setCounterpartyFilter] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedFilters, setDebouncedFilters] = useState({
+    search: "",
+    invoiceNumber: "",
+    counterparty: "",
+  });
   const [pageOffset, setPageOffset] = useState(0);
   const PAGE_LIMIT = 50;
+  const metaLoadedRef = useRef(false);
+  const pendingMetaRefreshRef = useRef(false);
+  const prevDebouncedRef = useRef({ search: "", invoiceNumber: "", counterparty: "" });
+  const abortRef = useRef<AbortController | null>(null);
 
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -284,19 +326,100 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
     default_td_type: "TD18" as ForeignSelfInvoiceDocType,
   });
 
-  const loadSdiStatus = useCallback(async () => {
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const next = {
+        search: searchQuery.trim(),
+        invoiceNumber: invoiceNumberFilter.trim(),
+        counterparty: counterpartyFilter.trim(),
+      };
+      const prev = prevDebouncedRef.current;
+      if (
+        prev.search === next.search &&
+        prev.invoiceNumber === next.invoiceNumber &&
+        prev.counterparty === next.counterparty
+      ) {
+        return;
+      }
+      prevDebouncedRef.current = next;
+      setDebouncedFilters(next);
+      setPageOffset(0);
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, invoiceNumberFilter, counterpartyFilter]);
+
+  const hasActiveInvoiceFilters =
+    dirFilter !== "all" ||
+    yearFilter !== String(MAX_ARCHIVE_YEAR) ||
+    dateFrom !== "" ||
+    dateTo !== "" ||
+    docTypeFilter !== "all" ||
+    sdiStatusFilter !== "all" ||
+    sortFilter !== "date_desc" ||
+    invoiceNumberFilter.trim() !== "" ||
+    counterpartyFilter.trim() !== "" ||
+    searchQuery.trim() !== "";
+
+  const resetInvoiceFilters = () => {
+    setDirFilter("all");
+    setYearFilter(String(MAX_ARCHIVE_YEAR));
+    setDateFrom("");
+    setDateTo("");
+    setDocTypeFilter("all");
+    setSdiStatusFilter("all");
+    setSortFilter("date_desc");
+    setInvoiceNumberFilter("");
+    setCounterpartyFilter("");
+    setSearchQuery("");
+    const emptyFilters = { search: "", invoiceNumber: "", counterparty: "" };
+    prevDebouncedRef.current = emptyFilters;
+    setDebouncedFilters(emptyFilters);
+    setPageOffset(0);
+  };
+
+  const loadSdiStatus = useCallback(async (opts?: { refreshMeta?: boolean }) => {
+    if (opts?.refreshMeta) {
+      pendingMetaRefreshRef.current = true;
+    }
+    const wantMeta = pendingMetaRefreshRef.current || !metaLoadedRef.current;
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setLoadingDocs(true);
     try {
       const qs = new URLSearchParams({
         direction: dirFilter,
         year: yearFilter,
-        search: searchQuery,
+        docType: docTypeFilter,
+        sdiStatus: sdiStatusFilter,
+        sort: sortFilter,
+        search: debouncedFilters.search,
+        invoiceNumber: debouncedFilters.invoiceNumber,
+        counterparty: debouncedFilters.counterparty,
+        includeMeta: wantMeta ? "1" : "0",
         limit: String(PAGE_LIMIT),
         offset: String(pageOffset),
       });
-      const res = await fetch(`/api/sdi/status?${qs.toString()}`, { cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
+      if (dateFrom) qs.set("dateFrom", dateFrom);
+      if (dateTo) qs.set("dateTo", dateTo);
+
+      const res = await fetch(`/api/sdi/status?${qs.toString()}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || abortRef.current !== controller) return;
+      const data = await res.json().catch(() => null);
+      if (controller.signal.aborted || abortRef.current !== controller || !data) return;
+      if (!res.ok || data.ok === false || data.warning) {
+        setBannerMsg({
+          tone: "err",
+          text: data.warning || data.error || "Errore durante il caricamento del registro SDI.",
+        });
+        if (!res.ok || data.ok === false) return;
+      }
       if (data.config) setConfig(data.config);
       if (data.nextNumbers) {
         setNextNumbers(data.nextNumbers);
@@ -305,12 +428,37 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
       if (Array.isArray(data.documents)) setDocuments(data.documents);
       if (typeof data.totalMatched === "number") setTotalMatched(data.totalMatched);
       if (Array.isArray(data.archives)) setArchives(data.archives);
-    } catch {
+      if (wantMeta) {
+        metaLoadedRef.current = true;
+        pendingMetaRefreshRef.current = false;
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
       /* ignore network hiccup */
     } finally {
-      setLoadingDocs(false);
+      if (abortRef.current === controller) {
+        setLoadingDocs(false);
+      }
     }
-  }, [dirFilter, yearFilter, searchQuery, pageOffset]);
+  }, [
+    dirFilter,
+    yearFilter,
+    dateFrom,
+    dateTo,
+    docTypeFilter,
+    sdiStatusFilter,
+    sortFilter,
+    debouncedFilters.search,
+    debouncedFilters.invoiceNumber,
+    debouncedFilters.counterparty,
+    pageOffset,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (abortRef.current) abortRef.current.abort();
+    };
+  }, []);
 
   const loadSuppliers = useCallback(async () => {
     try {
@@ -367,7 +515,7 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
         tone: "ok",
         text: `Sincronizzazione ${data.mode === "prod" ? "PRODUZIONE" : "SANDBOX"} completata (${data.syncedCount} documenti aggiornati).`,
       });
-      await loadSdiStatus();
+      await loadSdiStatus({ refreshMeta: true });
     } finally {
       setSyncing(false);
     }
@@ -569,9 +717,14 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
         paymentDueDate: new Date().toISOString().slice(0, 10),
       });
       setShowItalianXmlPreview(false);
-      await loadSdiStatus();
+      pendingMetaRefreshRef.current = true;
       setActiveTab("registry");
-      setDirFilter("outbound");
+      setPageOffset(0);
+      if (dirFilter === "outbound" && pageOffset === 0) {
+        await loadSdiStatus({ refreshMeta: true });
+      } else {
+        setDirFilter("outbound");
+      }
     } finally {
       setSendingItalian(false);
     }
@@ -671,9 +824,14 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
       }));
       setTaxableInput("0.00");
       setShowXmlPreview(false);
-      await loadSdiStatus();
+      pendingMetaRefreshRef.current = true;
       setActiveTab("registry");
-      setDirFilter("self");
+      setPageOffset(0);
+      if (dirFilter === "self" && pageOffset === 0) {
+        await loadSdiStatus({ refreshMeta: true });
+      } else {
+        setDirFilter("self");
+      }
     } finally {
       setSendingForeign(false);
     }
@@ -871,65 +1029,181 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
           ================================================================ */}
       {activeTab === "registry" && (
         <div className="p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  { id: "all", label: `Tutte (${stats.totalAll})` },
-                  { id: "inbound", label: `Ricevute (${stats.totalInbound})` },
-                  { id: "outbound", label: `Emesse (${stats.totalOutbound})` },
-                  { id: "self", label: `Autofatture Estere (${stats.totalSelfInvoices})` },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => {
-                    setDirFilter(f.id);
+          <div className="space-y-2.5 rounded-sm border border-[#E5E0D5] bg-[#FAF9F5] p-3">
+            {/* Riga 1: Direzione + Anno + Tipo Documento + Stato + Ordinamento */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: "all", label: `Tutte (${stats.totalAll})` },
+                    { id: "inbound", label: `Ricevute (${stats.totalInbound})` },
+                    { id: "outbound", label: `Emesse (${stats.totalOutbound})` },
+                    { id: "self", label: `Autofatture Estere (${stats.totalSelfInvoices})` },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => {
+                      setDirFilter(f.id);
+                      setPageOffset(0);
+                    }}
+                    className={cn(
+                      "rounded-sm border px-3 py-1.5 text-[0.65rem] font-bold uppercase tracking-wider transition",
+                      dirFilter === f.id
+                        ? "border-[#012236] bg-[#012236] text-[#C5A059]"
+                        : "border-[#E5E0D5] bg-white text-graphite hover:border-[#C5A059]",
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={yearFilter}
+                  disabled={Boolean(dateFrom || dateTo)}
+                  onChange={(e) => {
+                    setYearFilter(e.target.value);
                     setPageOffset(0);
                   }}
-                  className={cn(
-                    "rounded-sm border px-3 py-1.5 text-[0.65rem] font-bold uppercase tracking-wider transition",
-                    dirFilter === f.id
-                      ? "border-[#012236] bg-[#012236] text-[#C5A059]"
-                      : "border-[#E5E0D5] bg-[#F8F7F4] text-graphite hover:bg-white",
-                  )}
+                  aria-label="Filtra anno fatture"
+                  title={dateFrom || dateTo ? "Disattivo mentre è impostato l'intervallo Dal/Al" : "Filtra per anno"}
+                  className="h-9 rounded-sm border border-[#E5E0D5] bg-white px-2.5 text-xs text-ink outline-none focus:border-[#C5A059] disabled:opacity-50"
                 >
-                  {f.label}
-                </button>
-              ))}
+                  {YEAR_OPTIONS.map((y) => (
+                    <option key={y} value={y}>
+                      {y === "all" ? "Tutti gli anni" : `Anno ${y}`}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={docTypeFilter}
+                  onChange={(e) => {
+                    setDocTypeFilter(e.target.value);
+                    setPageOffset(0);
+                  }}
+                  aria-label="Filtra tipo documento"
+                  className="h-9 rounded-sm border border-[#E5E0D5] bg-white px-2.5 text-xs text-ink outline-none focus:border-[#C5A059]"
+                >
+                  {DOC_TYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={sdiStatusFilter}
+                  onChange={(e) => {
+                    setSdiStatusFilter(e.target.value);
+                    setPageOffset(0);
+                  }}
+                  aria-label="Filtra stato SDI"
+                  className="h-9 rounded-sm border border-[#E5E0D5] bg-white px-2.5 text-xs text-ink outline-none focus:border-[#C5A059]"
+                >
+                  {SDI_STATUS_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={sortFilter}
+                  onChange={(e) => {
+                    setSortFilter(e.target.value);
+                    setPageOffset(0);
+                  }}
+                  aria-label="Ordina fatture"
+                  className="h-9 rounded-sm border border-[#E5E0D5] bg-white px-2.5 text-xs text-ink outline-none focus:border-[#C5A059]"
+                >
+                  {SDI_SORT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={yearFilter}
-                onChange={(e) => {
-                  setYearFilter(e.target.value);
-                  setPageOffset(0);
-                }}
-                aria-label="Filtra anno fatture"
-                className="h-9 rounded-sm border border-[#E5E0D5] bg-white px-3 text-xs text-ink"
-              >
-                {YEAR_OPTIONS.map((y) => (
-                  <option key={y} value={y}>
-                    {y === "all" ? "Tutti gli anni (2020–2026)" : `Anno ${y}`}
-                  </option>
-                ))}
-              </select>
-
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-graphite-soft" />
+            {/* Riga 2: Intervallo Date + Numero Fattura + Controparte/P.IVA + Ricerca libera */}
+            <div className="flex flex-wrap items-end gap-2 border-t border-[#EAE4D9] pt-2.5">
+              <label className="flex flex-col gap-0.5 text-[0.6rem] font-semibold uppercase tracking-wider text-graphite-soft">
+                <span>Dal</span>
                 <input
-                  type="search"
-                  value={searchQuery}
+                  type="date"
+                  value={dateFrom}
                   onChange={(e) => {
-                    setSearchQuery(e.target.value);
+                    setDateFrom(e.target.value);
                     setPageOffset(0);
                   }}
-                  placeholder="Cerca fornitore, numero, P.IVA..."
-                  className="h-9 w-56 rounded-sm border border-[#E5E0D5] bg-white pl-8 pr-3 text-xs text-ink outline-none focus:border-[#C5A059]"
+                  className="h-9 rounded-sm border border-[#E5E0D5] bg-white px-2.5 text-xs font-normal text-ink outline-none focus:border-[#C5A059]"
                 />
+              </label>
+
+              <label className="flex flex-col gap-0.5 text-[0.6rem] font-semibold uppercase tracking-wider text-graphite-soft">
+                <span>Al</span>
+                <input
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => {
+                    setDateTo(e.target.value);
+                    setPageOffset(0);
+                  }}
+                  className="h-9 rounded-sm border border-[#E5E0D5] bg-white px-2.5 text-xs font-normal text-ink outline-none focus:border-[#C5A059]"
+                />
+              </label>
+
+              <label className="flex flex-col gap-0.5 text-[0.6rem] font-semibold uppercase tracking-wider text-graphite-soft">
+                <span>N. Fattura</span>
+                <input
+                  type="search"
+                  value={invoiceNumberFilter}
+                  onChange={(e) => setInvoiceNumberFilter(e.target.value)}
+                  placeholder="Es. 41/RC o 12"
+                  className="h-9 w-36 rounded-sm border border-[#E5E0D5] bg-white px-2.5 text-xs font-normal text-ink outline-none focus:border-[#C5A059]"
+                />
+              </label>
+
+              <label className="flex flex-col gap-0.5 text-[0.6rem] font-semibold uppercase tracking-wider text-graphite-soft">
+                <span>Controparte / P.IVA</span>
+                <input
+                  type="search"
+                  value={counterpartyFilter}
+                  onChange={(e) => setCounterpartyFilter(e.target.value)}
+                  placeholder="Ragione sociale o P.IVA"
+                  className="h-9 w-48 rounded-sm border border-[#E5E0D5] bg-white px-2.5 text-xs font-normal text-ink outline-none focus:border-[#C5A059]"
+                />
+              </label>
+
+              <div className="flex min-w-[180px] flex-1 flex-col gap-0.5 text-[0.6rem] font-semibold uppercase tracking-wider text-graphite-soft">
+                <label htmlFor="sdi-quick-search">Ricerca rapida</label>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-graphite-soft" />
+                  <input
+                    id="sdi-quick-search"
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cerca fornitore, numero, tipo, ID SDI..."
+                    className="h-9 w-full rounded-sm border border-[#E5E0D5] bg-white pl-8 pr-3 text-xs font-normal text-ink outline-none focus:border-[#C5A059]"
+                  />
+                </div>
               </div>
+
+              {hasActiveInvoiceFilters && (
+                <button
+                  type="button"
+                  onClick={resetInvoiceFilters}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-sm border border-[#E5E0D5] bg-white px-3 text-[0.68rem] font-semibold text-graphite transition hover:border-[#C5A059] hover:text-ink"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Azzera filtri
+                </button>
+              )}
             </div>
           </div>
 
@@ -1092,7 +1366,9 @@ export function AdminSdiBillingHub({ onStageInboundXml }: AdminSdiBillingHubProp
           {/* Pagination */}
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-graphite">
             <span>
-              Visualizzati {documents.length} di <strong>{totalMatched}</strong> risultati
+              {totalMatched === 0 || documents.length === 0
+                ? `${totalMatched} risultat${totalMatched === 1 ? "o" : "i"}`
+                : `Pagina ${Math.min(Math.floor(pageOffset / PAGE_LIMIT) + 1, Math.max(1, Math.ceil(totalMatched / PAGE_LIMIT)))} di ${Math.max(1, Math.ceil(totalMatched / PAGE_LIMIT))} · visualizzati ${pageOffset + 1}–${Math.min(totalMatched, pageOffset + documents.length)} di ${totalMatched} risultati`}
             </span>
             <div className="flex items-center gap-2">
               <button

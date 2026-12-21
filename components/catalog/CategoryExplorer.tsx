@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Filter, RotateCcw, Search, SlidersHorizontal, X } from "lucide-react";
 import { ProductCard } from "@/components/product/ProductCard";
-import { matchesProductSearch } from "@/lib/search";
+import { rankProductSearchMatches } from "@/lib/search";
 import { cn } from "@/lib/utils";
 import { getProductVariants } from "@/lib/variants";
 import type { Product } from "@/types/product";
@@ -26,9 +27,13 @@ interface CategoryExplorerProps {
   products: Product[];
   filters: ExplorerFilter[];
   /** Dimensione su cui applicare i filtri. */
-  filterType?: "subcategory" | "brand";
+  filterType?: "subcategory" | "brand" | "category";
   filterLabel?: string;
   initialFilter?: string;
+  initialSearchQuery?: string;
+  enableBrandFacet?: boolean;
+  scopeCountsToSearch?: boolean;
+  syncSearchToUrl?: boolean;
 }
 
 const MOVEMENT_OPTIONS = [
@@ -151,16 +156,79 @@ export function CategoryExplorer({
   filterType = "subcategory",
   filterLabel = "Filtra",
   initialFilter,
+  initialSearchQuery,
+  enableBrandFacet = false,
+  scopeCountsToSearch = false,
+  syncSearchToUrl = false,
 }: CategoryExplorerProps) {
+  const router = useRouter();
+  const [sort, setSort] = useState<SortKey>("rilevanza");
+
+  // Ricerca istantanea e disponibilità
+  const [searchQuery, setSearchQuery] = useState<string>(
+    (initialSearchQuery ?? "").trim(),
+  );
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const [onlyInStock, setOnlyInStock] = useState<boolean>(false);
+
+  // Secondary facet filters
+  const [brandFacetFilter, setBrandFacetFilter] = useState<string>("all");
+  const [materialFilter, setMaterialFilter] = useState<string>("all");
+  const [movementFilter, setMovementFilter] = useState<string>("all");
+  const [stoneFilter, setStoneFilter] = useState<string>("all");
+  const [genderFilter, setGenderFilter] = useState<string>("all");
+  const [priceFilter, setPriceFilter] = useState<string>("all");
+
+  const searchOptionsByProduct = useMemo(() => {
+    const map = new Map<
+      Product,
+      { includeTags: boolean; extraText: string[]; variantCodes: Array<string | null | undefined> }
+    >();
+    for (const product of products) {
+      const variants = getProductVariants(product);
+      map.set(product, {
+        includeTags: true,
+        extraText: [
+          product.shortDescription ?? "",
+          product.attributes?.metal ?? "",
+          product.attributes?.material ?? "",
+          ...variants.map((v) => v.label),
+        ],
+        variantCodes: variants.map((v) => v.barcode),
+      });
+    }
+    return map;
+  }, [products]);
+
+  const searchMatchedProducts = useMemo(() => {
+    const q = deferredSearchQuery.trim();
+    if (!q) return products;
+    return rankProductSearchMatches(products, q, (p) =>
+      searchOptionsByProduct.get(p),
+    );
+  }, [products, deferredSearchQuery, searchOptionsByProduct]);
+
+  const countSource = scopeCountsToSearch ? searchMatchedProducts : products;
+
+  const matchesPrimary = (product: Product, value: string): boolean => {
+    if (filterType === "brand") return product.brandSlug === value;
+    if (filterType === "category") return product.category === value;
+    return product.subcategory === value;
+  };
+
   const counts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const product of products) {
+    for (const product of countSource) {
       const key =
-        filterType === "brand" ? product.brandSlug : product.subcategory;
+        filterType === "brand"
+          ? product.brandSlug
+          : filterType === "category"
+            ? product.category
+            : product.subcategory;
       map.set(key, (map.get(key) ?? 0) + 1);
     }
     return map;
-  }, [products, filterType]);
+  }, [countSource, filterType]);
 
   // Nasconde sul frontend le opzioni primarie senza alcun prodotto
   const nonEmptyFilters = useMemo(
@@ -175,38 +243,47 @@ export function CategoryExplorer({
       : "all";
 
   const [active, setActive] = useState<string>(resolvedInitialFilter);
-  const [sort, setSort] = useState<SortKey>("rilevanza");
 
-  // Ricerca istantanea e disponibilità
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [onlyInStock, setOnlyInStock] = useState<boolean>(false);
-
-  // Secondary facet filters
-  const [materialFilter, setMaterialFilter] = useState<string>("all");
-  const [movementFilter, setMovementFilter] = useState<string>("all");
-  const [stoneFilter, setStoneFilter] = useState<string>("all");
-  const [genderFilter, setGenderFilter] = useState<string>("all");
-  const [priceFilter, setPriceFilter] = useState<string>("all");
+  const effectiveActive =
+    active === "all" || (counts.get(active) ?? 0) > 0 ? active : "all";
 
   const baseProducts = useMemo(() => {
-    if (active === "all") return products;
-    return products.filter((product) =>
-      filterType === "brand"
-        ? product.brandSlug === active
-        : product.subcategory === active,
+    if (effectiveActive === "all") return countSource;
+    return countSource.filter((product) =>
+      matchesPrimary(product, effectiveActive),
     );
-  }, [products, active, filterType]);
+  }, [countSource, effectiveActive, filterType]);
+
+  const brandFacetOptions = useMemo(() => {
+    if (!enableBrandFacet) return [];
+    const map = new Map<string, { value: string; label: string; count: number }>();
+    for (const product of baseProducts) {
+      if (!product.brandSlug) continue;
+      const prev = map.get(product.brandSlug);
+      if (prev) prev.count += 1;
+      else map.set(product.brandSlug, { value: product.brandSlug, label: product.brand, count: 1 });
+    }
+    return [...map.values()].sort((a, b) => a.label.localeCompare(b.label, "it"));
+  }, [enableBrandFacet, baseProducts]);
+
+  const effectiveBrandFacet =
+    brandFacetFilter === "all" ||
+    brandFacetOptions.some((opt) => opt.value === brandFacetFilter)
+      ? brandFacetFilter
+      : "all";
 
   const handlePrimaryFilterChange = (nextActive: string) => {
     setActive(nextActive);
     const nextSubset =
       nextActive === "all"
-        ? products
-        : products.filter((product) =>
-            filterType === "brand"
-              ? product.brandSlug === nextActive
-              : product.subcategory === nextActive,
-          );
+        ? countSource
+        : countSource.filter((product) => matchesPrimary(product, nextActive));
+    if (
+      brandFacetFilter !== "all" &&
+      !nextSubset.some((p) => p.brandSlug === brandFacetFilter)
+    ) {
+      setBrandFacetFilter("all");
+    }
     if (materialFilter !== "all" && !nextSubset.some((p) => matchesMaterial(p, materialFilter))) {
       setMaterialFilter("all");
     }
@@ -343,6 +420,7 @@ export function CategoryExplorer({
   const hasPrices = priceOptions.length > 0;
 
   const hasActiveFacets =
+    effectiveBrandFacet !== "all" ||
     materialFilter !== "all" ||
     movementFilter !== "all" ||
     stoneFilter !== "all" ||
@@ -351,7 +429,15 @@ export function CategoryExplorer({
     searchQuery.trim() !== "" ||
     onlyInStock;
 
+  const clearSearchFilter = () => {
+    setSearchQuery("");
+    if (syncSearchToUrl) {
+      router.replace("/ricerca");
+    }
+  };
+
   const resetAllFacets = () => {
+    setBrandFacetFilter("all");
     setMaterialFilter("all");
     setMovementFilter("all");
     setStoneFilter("all");
@@ -359,27 +445,21 @@ export function CategoryExplorer({
     setPriceFilter("all");
     setSearchQuery("");
     setOnlyInStock(false);
+    setActive("all");
+    if (syncSearchToUrl) {
+      router.replace("/ricerca");
+    }
   };
 
   const visible = useMemo(() => {
-    // 1. Primary filter (subcategory / brand)
-    let filtered = baseProducts;
+    // 1. Primary filter (subcategory / brand / category) + search ranking
+    let filtered = effectiveActive === "all"
+      ? searchMatchedProducts
+      : searchMatchedProducts.filter((p) => matchesPrimary(p, effectiveActive));
 
-    // 1b. Free-text search (name, brand, SKU, barcode, short description, metal/material, subcategory, variants)
-    const query = searchQuery.trim();
-    if (query) {
-      filtered = filtered.filter((p) => {
-        const variants = getProductVariants(p);
-        return matchesProductSearch(p, query, {
-          extraText: [
-            p.shortDescription ?? "",
-            p.attributes?.metal ?? "",
-            p.attributes?.material ?? "",
-            ...variants.map((v) => v.label),
-          ],
-          variantCodes: variants.map((v) => v.barcode),
-        });
-      });
+    // 1b. Brand facet filter (attivo in /ricerca)
+    if (effectiveBrandFacet !== "all") {
+      filtered = filtered.filter((p) => p.brandSlug === effectiveBrandFacet);
     }
 
     // 1c. Only products available in gioielleria
@@ -412,7 +492,7 @@ export function CategoryExplorer({
       filtered = filtered.filter((p) => matchesPrice(p, priceFilter));
     }
 
-    // 6. Sorting
+    // 6. Sorting (rilevanza preserva il ranking da rankProductSearchMatches)
     const sorted = [...filtered];
     switch (sort) {
       case "prezzo-asc":
@@ -431,14 +511,16 @@ export function CategoryExplorer({
     }
     return sorted;
   }, [
-    baseProducts,
+    searchMatchedProducts,
+    effectiveActive,
+    filterType,
+    effectiveBrandFacet,
     sort,
     materialFilter,
     movementFilter,
     stoneFilter,
     genderFilter,
     priceFilter,
-    searchQuery,
     onlyInStock,
   ]);
 
@@ -462,13 +544,13 @@ export function CategoryExplorer({
               onClick={() => handlePrimaryFilterChange("all")}
               className={cn(
                 "rounded-full border px-4 py-2 text-xs font-medium transition-colors",
-                active === "all"
+                effectiveActive === "all"
                   ? "border-gold bg-gold text-white"
                   : "border-line text-graphite hover:border-gold hover:text-gold",
               )}
             >
               Tutti
-              <span className="ml-1.5 opacity-60">{products.length}</span>
+              <span className="ml-1.5 opacity-60">{countSource.length}</span>
             </button>
             {nonEmptyFilters.map((filter) => {
               const count = counts.get(filter.value) ?? 0;
@@ -479,7 +561,7 @@ export function CategoryExplorer({
                   onClick={() => handlePrimaryFilterChange(filter.value)}
                   className={cn(
                     "rounded-full border px-4 py-2 text-xs font-medium transition-colors",
-                    active === filter.value
+                    effectiveActive === filter.value
                       ? "border-gold bg-gold text-white"
                       : "border-line text-graphite hover:border-gold hover:text-gold",
                   )}
@@ -546,6 +628,28 @@ export function CategoryExplorer({
             </button>
           )}
         </div>
+
+        {/* Brand contestuale (usato in /ricerca) */}
+        {enableBrandFacet && brandFacetOptions.length > 0 && (
+          <select
+            value={effectiveBrandFacet}
+            onChange={(e) => setBrandFacetFilter(e.target.value)}
+            aria-label="Filtra per brand"
+            className={cn(
+              "shrink-0 rounded border px-2 py-1 text-xs outline-none transition-colors",
+              effectiveBrandFacet !== "all"
+                ? "border-gold bg-gold/10 font-medium text-gold"
+                : "border-line bg-white text-graphite hover:border-graphite-soft",
+            )}
+          >
+            <option value="all">Tutti i brand</option>
+            {brandFacetOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label} ({opt.count})
+              </option>
+            ))}
+          </select>
+        )}
 
         {/* Metallo / Materiale contestuale */}
         {hasMetals && (
@@ -700,11 +804,24 @@ export function CategoryExplorer({
       </div>
 
       {/* Conteggio e feedback */}
-      <div className="mt-3 flex items-center justify-between text-xs text-graphite-soft">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-graphite-soft">
         <span>
           Mostrando <strong className="text-ink">{visible.length}</strong> {visible.length === 1 ? "prodotto" : "prodotti"}
           {hasActiveFacets && ` (filtrati da ${products.length} complessivi)`}
         </span>
+        {searchQuery.trim() ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-gold/40 bg-gold/10 px-3 py-1 text-[0.7rem] font-medium text-gold">
+            Filtro attivo: «{searchQuery.trim()}»
+            <button
+              type="button"
+              onClick={clearSearchFilter}
+              aria-label="Rimuovi filtro ricerca"
+              className="rounded-full p-0.5 transition-colors hover:bg-gold hover:text-white"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </span>
+        ) : null}
       </div>
 
       {/* Griglia */}

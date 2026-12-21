@@ -23,6 +23,15 @@ export async function GET(req: Request) {
   }
   try {
     const { searchParams } = new URL(req.url);
+    const only = searchParams.get("only");
+    if (only === "transactions") {
+      const transactions = await getDbInventoryTransactions(500);
+      return NextResponse.json(
+        { success: true, transactions },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
     const status = searchParams.get("status"); // 'all' | 'pending_approval' | 'approved' | 'rejected'
     const category = searchParams.get("category");
     const brand = searchParams.get("brand");
