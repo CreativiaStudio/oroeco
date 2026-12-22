@@ -85,7 +85,7 @@ export async function POST(req: Request) {
   const service = cleanText(body.service, 100) || "Consulenza in Gioielleria";
   const brand = cleanText(body.brand, 80);
   const referenteRaw = cleanText(body.referente || "Qualsiasi", 20);
-  const referente = ["Renato", "Patrizia", "Zia"].includes(referenteRaw)
+  const referente = ["Renato", "Patrizia", "Chiara"].includes(referenteRaw)
     ? referenteRaw
     : "Qualsiasi";
   const notes = cleanText(body.notes, 400);

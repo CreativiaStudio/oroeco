@@ -25,7 +25,7 @@ export default async function AppointmentPage({ searchParams }: AppointmentPageP
             Prenota un Appuntamento in Gioielleria
           </h1>
           <p className="mt-4 text-sm leading-relaxed text-[#4E423E] sm:text-base">
-            Scegli giorno e fascia oraria per incontrare Renato, Patrizia e la nostra famiglia a
+            Scegli giorno e fascia oraria per incontrare Renato, Patrizia e Chiara a
             San Marzano sul Sarno con accoglienza riservata.
           </p>
         </div>

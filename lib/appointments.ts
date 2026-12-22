@@ -1,6 +1,6 @@
-export const APPOINTMENT_REFERENTI = ["Qualsiasi", "Renato", "Patrizia", "Zia"] as const;
+export const APPOINTMENT_REFERENTI = ["Qualsiasi", "Renato", "Patrizia", "Chiara"] as const;
 export type AppointmentReferenteChoice = (typeof APPOINTMENT_REFERENTI)[number];
-export type AdminReferente = "Renato" | "Patrizia" | "Zia";
+export type AdminReferente = "Renato" | "Patrizia" | "Chiara";
 
 export const APPOINTMENT_SERVICES = [
   {

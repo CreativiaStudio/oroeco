@@ -7,9 +7,9 @@
  * TEST_INFRA.md §"Real-World Application Scenarios (Tier 4)" and PROJECT.md:
  *
  *   S1  In-Store Luxury Walk-In Sale  (Renato · Aura RT · stock depletion)
- *   S2  High-Ticket Corporate SDI Invoice (Carmela · B2B · FatturaPA)
+ *   S2  High-Ticket Corporate SDI Invoice (Patrizia · B2B · FatturaPA)
  *   S3  E-Commerce Luxury Customer Journey (/storia · /gioielli · CartDrawer)
- *   S4  Omnichannel Inventory Depletion (Maria · /admin/cassa · audit trail)
+ *   S4  Omnichannel Inventory Depletion (Chiara · /admin/cassa · audit trail)
  *   S5  Christmas Campaign Seasonal Rush (Renato · burst scanner · Reparto 4)
  *
  * Execution modes
@@ -508,7 +508,7 @@ registerSuite("Tier 4 — S1: In-Store Luxury Walk-In Sale (Renato)", async () =
  * S2 — High-Ticket Corporate SDI Invoice
  * ========================================================================= */
 
-registerSuite("Tier 4 — S2: High-Ticket Corporate SDI Invoice (Carmela)", async () => {
+registerSuite("Tier 4 — S2: High-Ticket Corporate SDI Invoice (Patrizia)", async () => {
   const { catalog, sdiProtocol, cassa } = await loadCore();
   const { useInventoryStore } = await loadInventory();
   const inventory = () => useInventoryStore.getState();
@@ -534,13 +534,13 @@ registerSuite("Tier 4 — S2: High-Ticket Corporate SDI Invoice (Carmela)", asyn
   function corporateTicket() {
     return makeTicket({
       items: [makeLine(watch, 2)],
-      operator: "Carmela",
+      operator: "Patrizia",
       paymentMethod: "card",
     });
   }
 
-  it("S2.1 — Carmela is the Responsabile Banco and the B2B anagrafica passes SDI validation", () => {
-    expect(cassa.OPERATOR_PROFILES.Carmela.role).toContain("Responsabile Banco");
+  it("S2.1 — Patrizia is the Responsabile Banco and the B2B anagrafica passes SDI validation", () => {
+    expect(cassa.OPERATOR_PROFILES.Patrizia.role).toContain("Responsabile Banco");
 
     const result = sdiProtocol.validateSdiCustomer(customer);
     expect(result.isValid).toBeTruthy();
@@ -559,7 +559,7 @@ registerSuite("Tier 4 — S2: High-Ticket Corporate SDI Invoice (Carmela)", asyn
 
   it("S2.3 — SDI 1-Click payload and FatturaPA v1.2 (FPR12) XML carry cedente, cessionario, qty 2 and IVA 22%", () => {
     const ticket = corporateTicket();
-    const payload = sdiProtocol.generateSdiPayload(customer, ticket, "Carmela");
+    const payload = sdiProtocol.generateSdiPayload(customer, ticket, "Patrizia");
 
     expect(sdiProtocol.OROECO_CEDENTE.partitaIva).toBe("02187110651");
     expect(payload.invoiceNumber).toMatch(/^FATT-\d{8}-\d{3}$/);
@@ -605,7 +605,7 @@ registerSuite("Tier 4 — S2: High-Ticket Corporate SDI Invoice (Carmela)", asyn
     expect(xml).toContain("</p:FatturaElettronica>");
   });
 
-  it("S2.4 — The two watches are depleted and the corporate sale is logged under Carmela", () => {
+  it("S2.4 — The two watches are depleted and the corporate sale is logged under Patrizia", () => {
     inventory().resetToCatalog();
     const before = inventory().getStock(bulova.barcode);
     expect(before).toBeGreaterThanOrEqual(2);
@@ -614,7 +614,7 @@ registerSuite("Tier 4 — S2: High-Ticket Corporate SDI Invoice (Carmela)", asyn
       inventory().batchDepleteStock(
         [{ barcodeOrSku: bulova.barcode, quantity: 2 }],
         "SALE-S2-CORP",
-        "Carmela",
+        "Patrizia",
       ),
     ).toBeTruthy();
 
@@ -623,7 +623,7 @@ registerSuite("Tier 4 — S2: High-Ticket Corporate SDI Invoice (Carmela)", asyn
       .getTransactionHistory()
       .filter((entry) => entry.referenceId === "SALE-S2-CORP");
     expect(txs).toHaveLength(1);
-    expect(txs[0].operator).toBe("Carmela");
+    expect(txs[0].operator).toBe("Patrizia");
     expect(txs[0].movementType).toBe("pos_instore_sale");
     expect(txs[0].changeQuantity).toBe(-2);
     expect(txs[0].newQuantity).toBe(before - 2);
@@ -734,7 +734,7 @@ registerSuite("Tier 4 — S3: E-Commerce Luxury Customer Journey", async () => {
  * S4 — Omnichannel Inventory Depletion
  * ========================================================================= */
 
-registerSuite("Tier 4 — S4: Omnichannel Inventory Depletion (Maria)", async () => {
+registerSuite("Tier 4 — S4: Omnichannel Inventory Depletion (Chiara)", async () => {
   const { catalog, cassa } = await loadCore();
   const { useInventoryStore } = await loadInventory();
   const inventory = () => useInventoryStore.getState();
@@ -744,10 +744,10 @@ registerSuite("Tier 4 — S4: Omnichannel Inventory Depletion (Maria)", async ()
     catalog.getAllProducts().find((product) => product.stockQuantity === 2 && product.category === "gioielli") ??
     catalog.getAllProducts().find((product) => product.stockQuantity === 2);
 
-  it("S4.1 — Initial availability is 2 units and isInStock is true; Maria is the Zia operator", () => {
+  it("S4.1 — Initial availability is 2 units and isInStock is true; Chiara is the Zia operator", () => {
     assert.ok(piece, "the catalogue must expose a finite-stock (2 pz) piece");
-    expect(cassa.OPERATOR_PROFILES.Maria.name).toBe("Maria");
-    expect(cassa.OPERATOR_PROFILES.Maria.description).toContain("Zia");
+    expect(cassa.OPERATOR_PROFILES.Chiara.name).toBe("Chiara");
+    expect(cassa.OPERATOR_PROFILES.Chiara.description).toContain("Zia");
 
     inventory().resetToCatalog();
     expect(inventory().getStock(piece.barcode)).toBe(2);
@@ -756,11 +756,11 @@ registerSuite("Tier 4 — S4: Omnichannel Inventory Depletion (Maria)", async ()
     expect(inventory().isInStock(piece.barcode)).toBeTruthy();
   });
 
-  it("S4.2 — A physical POS sale at /admin/cassa by Maria decrements stock by 1", () => {
+  it("S4.2 — A physical POS sale at /admin/cassa by Chiara decrements stock by 1", () => {
     assert.ok(fileExists("app/admin/cassa/page.tsx"), "app/admin/cassa/page.tsx must exist");
     inventory().resetToCatalog();
 
-    expect(inventory().depleteStock(piece.barcode, 1, "SALE-S4-POS-1", "Maria")).toBeTruthy();
+    expect(inventory().depleteStock(piece.barcode, 1, "SALE-S4-POS-1", "Chiara")).toBeTruthy();
 
     // Live availability reconciles across barcode, SKU and id lookups.
     expect(inventory().getStock(piece.barcode)).toBe(1);
@@ -770,17 +770,17 @@ registerSuite("Tier 4 — S4: Omnichannel Inventory Depletion (Maria)", async ()
 
     const tx = inventory().getTransactionHistory().find((entry) => entry.referenceId === "SALE-S4-POS-1");
     assert.ok(tx);
-    expect(tx.operator).toBe("Maria");
+    expect(tx.operator).toBe("Chiara");
     expect(tx.previousQuantity).toBe(2);
     expect(tx.newQuantity).toBe(1);
   });
 
   it("S4.3 — The second POS sale drains the last piece: stock 0 and isInStock false", () => {
     inventory().resetToCatalog();
-    inventory().depleteStock(piece.barcode, 1, "SALE-S4-POS-1", "Maria");
+    inventory().depleteStock(piece.barcode, 1, "SALE-S4-POS-1", "Chiara");
     expect(inventory().getStock(piece.id)).toBe(1);
 
-    expect(inventory().depleteStock(piece.barcode, 1, "SALE-S4-POS-2", "Maria")).toBeTruthy();
+    expect(inventory().depleteStock(piece.barcode, 1, "SALE-S4-POS-2", "Chiara")).toBeTruthy();
     expect(inventory().getStock(piece.barcode)).toBe(0);
     expect(inventory().getStock(piece.sku)).toBe(0);
     expect(inventory().getStock(piece.id)).toBe(0);
@@ -789,10 +789,10 @@ registerSuite("Tier 4 — S4: Omnichannel Inventory Depletion (Maria)", async ()
 
   it("S4.4 — Attempting to oversell floors the quantity at 0 (no negative overselling)", () => {
     inventory().resetToCatalog();
-    inventory().depleteStock(piece.barcode, piece.stockQuantity, "SALE-S4-DRAIN", "Maria");
+    inventory().depleteStock(piece.barcode, piece.stockQuantity, "SALE-S4-DRAIN", "Chiara");
     expect(inventory().getStock(piece.barcode)).toBe(0);
 
-    expect(inventory().depleteStock(piece.barcode, 5, "SALE-S4-OVER", "Maria")).toBeTruthy();
+    expect(inventory().depleteStock(piece.barcode, 5, "SALE-S4-OVER", "Chiara")).toBeTruthy();
     expect(inventory().getStock(piece.barcode)).toBe(0);
     expect(inventory().getStock(piece.barcode)).toBeGreaterThanOrEqual(0);
 
@@ -802,10 +802,10 @@ registerSuite("Tier 4 — S4: Omnichannel Inventory Depletion (Maria)", async ()
     expect(tx.newQuantity).toBe(0);
   });
 
-  it("S4.5 — The audit trail logs both sales chronologically under operator Maria", () => {
+  it("S4.5 — The audit trail logs both sales chronologically under operator Chiara", () => {
     inventory().resetToCatalog();
-    inventory().depleteStock(piece.barcode, 1, "SALE-S4-AUDIT-1", "Maria");
-    inventory().depleteStock(piece.barcode, 1, "SALE-S4-AUDIT-2", "Maria");
+    inventory().depleteStock(piece.barcode, 1, "SALE-S4-AUDIT-1", "Chiara");
+    inventory().depleteStock(piece.barcode, 1, "SALE-S4-AUDIT-2", "Chiara");
 
     const history = inventory().getTransactionHistory();
     const firstIndex = history.findIndex((entry) => entry.referenceId === "SALE-S4-AUDIT-1");
@@ -814,8 +814,8 @@ registerSuite("Tier 4 — S4: Omnichannel Inventory Depletion (Maria)", async ()
     // The store prepends newest-first, so the second sale sits at a lower index.
     expect(secondIndex).toBeLessThan(firstIndex);
 
-    expect(history[firstIndex].operator).toBe("Maria");
-    expect(history[secondIndex].operator).toBe("Maria");
+    expect(history[firstIndex].operator).toBe("Chiara");
+    expect(history[secondIndex].operator).toBe("Chiara");
     expect(history[firstIndex].previousQuantity).toBe(2);
     expect(history[firstIndex].newQuantity).toBe(1);
     expect(history[secondIndex].previousQuantity).toBe(1);

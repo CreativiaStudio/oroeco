@@ -10,7 +10,7 @@
   - In-memory & localStorage typed catalog (`lib/catalog.ts`), Zustand stores (`useCartStore`, `useWishlistStore`, `useCassaStore`, `useInventoryStore`).
   - Standalone SQL migration script: `supabase/schema.sql` (9 relational tables, RLS policies, indexes, stored procedure).
 - **POS Banco & Hardware (R2)**:
-  - Terminal at `/admin/cassa` tailored for Renato, Carmela, and Maria.
+  - Terminal at `/admin/cassa` tailored for Renato, Patrizia, and Chiara.
   - Global keystroke listener for USB/Bluetooth barcode guns (<60ms inter-keystroke delta + Enter terminator).
   - Audio feedback beep via Web Audio API.
   - Axon Micrelec Aura RT command generation (Ditron LAN protocol).
@@ -39,8 +39,8 @@
 | 17 | Dynamic Product Page | `/prodotto/[slug]` specs, gallery, related items | M2 | ORIGINAL_REQUEST §R1 |
 | 18 | Zustand Cart Drawer | Slide-over cart, dynamic progress bar for >150€ threshold | M2 | ORIGINAL_REQUEST §R1 |
 | 19 | Luxury Footer | Structured navigation & "Sviluppato da Creativia Studio" | M2 | ORIGINAL_REQUEST §R1 |
-| 20 | POS Terminal UI (`/admin/cassa`) | High-contrast touch UI for Renato, Carmela, and Maria | M3 | ORIGINAL_REQUEST §R2 |
-| 21 | Operator Switcher | Fast switch between Renato, Carmela, and Maria | M3 | Explorer Survey 3 |
+| 20 | POS Terminal UI (`/admin/cassa`) | High-contrast touch UI for Renato, Patrizia, and Chiara | M3 | ORIGINAL_REQUEST §R2 |
+| 21 | Operator Switcher | Fast switch between Renato, Patrizia, and Chiara | M3 | Explorer Survey 3 |
 | 22 | Hardware Barcode Scanner Listener | Global listener (<60ms timing, Enter terminator, beep) | M3 | ORIGINAL_REQUEST §R2 |
 | 23 | Manual Catalog Search | Real-time filtering by name, SKU, brand, or category | M3 | ORIGINAL_REQUEST §R2 |
 | 24 | Real-time Ticket Summary | Item lines, quantities, discounts, tax breakdown (22%) | M3 | ORIGINAL_REQUEST §R2 |

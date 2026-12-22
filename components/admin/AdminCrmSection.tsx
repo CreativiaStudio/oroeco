@@ -21,7 +21,7 @@ import type { StoredAppointmentBooking } from '@/lib/appointmentsServer';
 import { formatPrice } from '@/lib/utils';
 
 type Channel = 'instore' | 'online' | 'appointment' | 'whatsapp' | 'lab';
-type Referente = 'Renato' | 'Patrizia' | 'Zia';
+type Referente = 'Renato' | 'Patrizia' | 'Chiara';
 type AppointmentStatus = 'Confermato' | 'In attesa' | 'Completato';
 type FilterKey = 'all' | 'instore' | 'online' | 'appointment' | 'whatsapp' | 'vip';
 
@@ -200,12 +200,27 @@ function normalizeContacts(list: Contact[]): Contact[] {
       if (/@example\.it$/i.test(String(contact.email || '').trim())) return false;
       return true;
     })
-    .map((contact) => ({
-      ...contact,
-      purchases: Array.isArray(contact.purchases) ? contact.purchases : [],
-      appointments: Array.isArray(contact.appointments) ? contact.appointments : [],
-      amount: toNumber(contact.amount),
-    }));
+    .map((contact) => {
+      const legacyRef = String(contact.referente ?? '');
+      const normalizedRef: Referente | undefined =
+        legacyRef === 'Zia' ? 'Chiara' : contact.referente;
+      const appointments = Array.isArray(contact.appointments)
+        ? contact.appointments.map((apt) => ({
+            ...apt,
+            referente:
+              String(apt.referente ?? '') === 'Zia'
+                ? ('Chiara' as Referente)
+                : apt.referente,
+          }))
+        : [];
+      return {
+        ...contact,
+        ...(normalizedRef ? { referente: normalizedRef } : {}),
+        purchases: Array.isArray(contact.purchases) ? contact.purchases : [],
+        appointments,
+        amount: toNumber(contact.amount),
+      };
+    });
 }
 
 function mergeApiContacts(current: Contact[], payload: unknown): Contact[] {
@@ -976,7 +991,7 @@ export function AdminCrmSection() {
                 >
                   <option value="Renato">Renato</option>
                   <option value="Patrizia">Patrizia</option>
-                  <option value="Zia">Zia</option>
+                  <option value="Chiara">Chiara</option>
                 </select>
               </label>
               <label className="text-xs text-[#4E423E]">

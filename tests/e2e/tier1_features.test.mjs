@@ -1116,7 +1116,7 @@ registerSuite("9. Stock Depletion & Inventory (R2)", async () => {
 
   it("getStock reflects the depleted quantity across barcode, SKU and id lookups", () => {
     store().resetToCatalog();
-    store().depleteStock(productA.sku, 3, "SALE-SKU", "Carmela");
+    store().depleteStock(productA.sku, 3, "SALE-SKU", "Patrizia");
     const expected = productA.stockQuantity - 3;
     expect(store().getStock(productA.barcode)).toBe(expected);
     expect(store().getStock(productA.sku)).toBe(expected);
@@ -1144,7 +1144,7 @@ registerSuite("9. Stock Depletion & Inventory (R2)", async () => {
           { barcodeOrSku: productB.barcode, quantity: 2 },
         ],
         "MULTI-SALE",
-        "Carmela",
+        "Patrizia",
       ),
     ).toBeTruthy();
 

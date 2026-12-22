@@ -548,7 +548,7 @@ registerSuite("T5-3. Adversarial Stock Depletion & Concurrency Flooring", async 
     const all = catalog.getAllProducts();
     for (let i = 0; i < 50; i++) {
       const prod = all[i % all.length];
-      inv.depleteStock(prod.id, 2, `BURST-${i}`, "Carmela");
+      inv.depleteStock(prod.id, 2, `BURST-${i}`, "Patrizia");
     }
 
     for (const prod of all) {

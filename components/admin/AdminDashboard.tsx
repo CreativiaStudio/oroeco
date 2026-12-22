@@ -174,8 +174,8 @@ const CATEGORY_FILTERS: { id: "all" | ProductCategory; label: string }[] = [
 const OPERATOR_FILTERS: ("Tutti" | CassaOperator)[] = [
   "Tutti",
   "Renato",
-  "Carmela",
-  "Maria",
+  "Patrizia",
+  "Chiara",
 ];
 
 const MOVEMENT_META: Record<

@@ -34,7 +34,7 @@
 
 ## Real-World Application Scenarios (Tier 4)
 1. **Scenario S1 (In-Store Luxury Walk-In Sale)**: Renato scans an 18kt gold diamond ring via barcode gun (`8054112300017`), applies a 10% boutique discount, calculates cash tender with change due, triggers the Axon Aura RT fiscal receipt, and verifies immediate stock depletion.
-2. **Scenario S2 (High-Ticket Corporate SDI Invoice)**: Carmela sells two Bulova watches to a local business client, captures corporate P.IVA and SDI recipient code, calculates VAT 22% scorporata, generates the SDI 1-Click e-invoice payload, and logs the sale.
+2. **Scenario S2 (High-Ticket Corporate SDI Invoice)**: Patrizia sells two Bulova watches to a local business client, captures corporate P.IVA and SDI recipient code, calculates VAT 22% scorporata, generates the SDI 1-Click e-invoice payload, and logs the sale.
 3. **Scenario S3 (E-Commerce Luxury Customer Journey)**: A client browses `/storia`, enters `/gioielli`, filters by tennis bracelets, adds a 1,850€ item to cart, unlocks the >150€ free shipping benefit with the animated gold progress bar, inspects the luxury footer with Creativia Studio credit, and validates navigation integrity.
 4. **Scenario S4 (Omnichannel Inventory Depletion)**: POS sale at `/admin/cassa` decrements stock for an Unoaerre wedding band, ensuring live availability across both the local inventory store and storefront catalog.
 5. **Scenario S5 (Christmas Campaign Seasonal Rush)**: Customer navigates to `/natale`, adds holiday decorations, switches to POS to simulate busy seasonal checkout, tests scanner input timing burst, and verifies flawless totals.

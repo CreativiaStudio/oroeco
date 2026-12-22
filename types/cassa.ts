@@ -2,7 +2,7 @@
  * ORO&CO — Modello Dati Tipizzato per Cassa Banco & POS Hardware
  *
  * Contiene le definizioni di tipo rigorose per:
- * - Operatori autorizzati al banco ('Renato' | 'Carmela' | 'Maria')
+ * - Operatori autorizzati al banco ('Renato' | 'Patrizia' | 'Chiara')
  * - Scontrino in costruzione e riepilogo fiscale (IVA 22% scorporata)
  * - Protocollo LAN Ditron ECR per Registratore Telematico Axon Micrelec Aura RT
  * - Emissione 1-Click Fattura Elettronica SDI (B2C & B2B)
@@ -15,7 +15,7 @@ import type { Product } from "@/types/product";
    1. OPERATORI CASSA BANCO
    ========================================================================== */
 
-export type CassaOperator = "Renato" | "Carmela" | "Maria";
+export type CassaOperator = "Renato" | "Patrizia" | "Chiara";
 
 export interface OperatorProfile {
   id: string;
@@ -35,17 +35,17 @@ export const OPERATOR_PROFILES: Record<CassaOperator, OperatorProfile> = {
     description: "Fondatore e perito gemmologo della gioielleria",
     colorClass: "bg-gold text-ink",
   },
-  Carmela: {
-    id: "op-carmela",
-    name: "Carmela",
+  Patrizia: {
+    id: "op-patrizia",
+    name: "Patrizia",
     role: "Responsabile Banco & Accoglienza",
     titleBadge: "BANCO",
     description: "Mamma di Renato · Presidio vendite e bomboniere",
     colorClass: "bg-emerald-600 text-white",
   },
-  Maria: {
-    id: "op-maria",
-    name: "Maria",
+  Chiara: {
+    id: "op-chiara",
+    name: "Chiara",
     role: "Consulente Preziosi & Cerimonie",
     titleBadge: "ASSISTENZA",
     description: "Zia di Renato · Cura orologi, perle e accessori",

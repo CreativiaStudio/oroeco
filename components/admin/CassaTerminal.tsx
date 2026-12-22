@@ -73,7 +73,7 @@ export function CassaTerminal() {
   const [mounted, setMounted] = useState(false);
   const [clock, setClock] = useState("");
 
-  // Operatore attivo al banco (Renato, Carmela, Maria)
+  // Operatore attivo al banco (Renato, Patrizia, Chiara)
   const [operator, setOperator] = useState<CassaOperator>("Renato");
   const [operatorMenuOpen, setOperatorMenuOpen] = useState(false);
 
@@ -148,6 +148,26 @@ export function CassaTerminal() {
   );
 
   useEffect(() => setMounted(true), []);
+
+  // Allinea l'operatore attivo al banco con la sessione autenticata
+  useEffect(() => {
+    let active = true;
+    fetch("/api/admin/auth/session", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { authenticated?: boolean; operator?: string } | null) => {
+        if (!active || !data?.authenticated) return;
+        const op = data.operator;
+        if (op === "Renato" || op === "Patrizia" || op === "Chiara") {
+          setOperator(op);
+        }
+      })
+      .catch(() => {
+        // Fallback silenzioso su Renato
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Orologio tempo reale
   useEffect(() => {
@@ -628,7 +648,7 @@ export function CassaTerminal() {
             </div>
           </div>
 
-          {/* Selettore Operatore Ergonomico (Renato, Carmela, Maria) & Orologio */}
+          {/* Selettore Operatore Ergonomico (Renato, Patrizia, Chiara) & Orologio */}
           <div className="flex flex-wrap items-center gap-3">
             {/* Dropdown Operatore */}
             <div className="relative">
@@ -651,7 +671,7 @@ export function CassaTerminal() {
                   <p className="px-2.5 py-1 text-[0.62rem] font-bold uppercase tracking-wider text-graphite-soft">
                     Cambio Operatore Banco
                   </p>
-                  {(["Renato", "Carmela", "Maria"] as CassaOperator[]).map((opName) => {
+                  {(["Renato", "Patrizia", "Chiara"] as CassaOperator[]).map((opName) => {
                     const prof = OPERATOR_PROFILES[opName];
                     const isCurrent = opName === operator;
                     return (

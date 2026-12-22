@@ -450,13 +450,13 @@ registerSuite("Tier 3 — Pairwise Cross-Feature Interactions", async () => {
 
     const ticket = makeTicket({
       items: [makeLine(orologio, 1), makeLine(accessorio, 2)],
-      operator: "Carmela",
+      operator: "Patrizia",
       paymentMethod: "cash",
       cashTendered: 700,
     });
 
-    const payload = auraProtocol.generateDitronAuraPayload(ticket, "Carmela");
-    expect(payload.commandLines[0]).toBe("OPER DES='Carmela'");
+    const payload = auraProtocol.generateDitronAuraPayload(ticket, "Patrizia");
+    expect(payload.commandLines[0]).toBe("OPER DES='Patrizia'");
     expect(payload.commandLines.some((line) => line.startsWith("VEND REP=1") && line.includes("Bulova"))).toBeTruthy();
     expect(
       payload.commandLines.some((line) => line.startsWith("VEND REP=2") && line.includes("Portafoglio")),
@@ -477,7 +477,7 @@ registerSuite("Tier 3 — Pairwise Cross-Feature Interactions", async () => {
           { barcodeOrSku: accessorio.barcode, quantity: 2 },
         ],
         "SALE-POS-PAIR3",
-        "Carmela",
+        "Patrizia",
       ),
     ).toBeTruthy();
 
@@ -489,7 +489,7 @@ registerSuite("Tier 3 — Pairwise Cross-Feature Interactions", async () => {
       .filter((tx) => tx.referenceId === "SALE-POS-PAIR3");
     expect(transactions).toHaveLength(2);
     expect(transactions.every((tx) => tx.movementType === "pos_instore_sale")).toBeTruthy();
-    expect(transactions.every((tx) => tx.operator === "Carmela")).toBeTruthy();
+    expect(transactions.every((tx) => tx.operator === "Patrizia")).toBeTruthy();
     expect(transactions.every((tx) => tx.changeQuantity < 0)).toBeTruthy();
   });
 
@@ -501,13 +501,13 @@ registerSuite("Tier 3 — Pairwise Cross-Feature Interactions", async () => {
     const ticket = makeTicket({
       items: [makeLine(bulova, 2)],
       paymentMethod: "card",
-      operator: "Carmela",
+      operator: "Patrizia",
     });
 
     const customer = baseB2BCustomer();
     expect(sdiProtocol.validateSdiCustomer(customer).isValid).toBeTruthy();
 
-    const payload = sdiProtocol.generateSdiPayload(customer, ticket, "Carmela");
+    const payload = sdiProtocol.generateSdiPayload(customer, ticket, "Patrizia");
     expect(payload.invoiceNumber).toMatch(/^FATT-\d{8}-\d{3}$/);
     expect(payload.totaleDocumento).toBe(ticket.total);
     expect(payload.imponibileTotale).toBe(ticket.taxBreakdown.taxableBase);
@@ -573,11 +573,11 @@ registerSuite("Tier 3 — Pairwise Cross-Feature Interactions", async () => {
   /* ----------------------------------------------------------------------- *
    * Pair 6 — Operator Switching + Audit Accountability
    * ----------------------------------------------------------------------- */
-  it("Pair 6 — Renato/Carmela/Maria switching lands in Ditron OPER and audit transactions", () => {
+  it("Pair 6 — Renato/Patrizia/Chiara switching lands in Ditron OPER and audit transactions", () => {
     const operators = Object.keys(cassa.OPERATOR_PROFILES);
     expect(operators).toContain("Renato");
-    expect(operators).toContain("Carmela");
-    expect(operators).toContain("Maria");
+    expect(operators).toContain("Patrizia");
+    expect(operators).toContain("Chiara");
 
     const product = catalog.getProductBySlug("calice-cristallo-set-6-bicchieri");
     assert.ok(product);
@@ -740,7 +740,7 @@ registerSuite("Tier 3 — Pairwise Cross-Feature Interactions", async () => {
     expect(inventory().getStock(unique.barcode)).toBe(1);
     expect(inventory().isInStock(unique.barcode)).toBeTruthy();
 
-    expect(inventory().depleteStock(unique.barcode, 1, "SALE-UNIQUE", "Maria")).toBeTruthy();
+    expect(inventory().depleteStock(unique.barcode, 1, "SALE-UNIQUE", "Chiara")).toBeTruthy();
 
     expect(inventory().getStock(unique.barcode)).toBe(0);
     expect(inventory().getStock(unique.sku)).toBe(0);
@@ -749,7 +749,7 @@ registerSuite("Tier 3 — Pairwise Cross-Feature Interactions", async () => {
 
     const tx = inventory().getTransactionHistory()[0];
     expect(tx.movementType).toBe("pos_instore_sale");
-    expect(tx.operator).toBe("Maria");
+    expect(tx.operator).toBe("Chiara");
     expect(tx.changeQuantity).toBe(-1);
     expect(tx.newQuantity).toBe(0);
   });

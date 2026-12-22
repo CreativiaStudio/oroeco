@@ -176,7 +176,7 @@ CREATE TABLE IF NOT EXISTS oroeco_sales (
     payment_method oroeco_payment_method NOT NULL DEFAULT 'cash',
     cash_tendered NUMERIC(10, 2) DEFAULT 0.00,
     cash_change NUMERIC(10, 2) DEFAULT 0.00,
-    operator_name TEXT NOT NULL DEFAULT 'Renato', -- 'Renato' | 'Carmela' | 'Maria'
+    operator_name TEXT NOT NULL DEFAULT 'Renato', -- 'Renato' | 'Patrizia' | 'Chiara'
     customer_id UUID REFERENCES oroeco_customers(id) ON DELETE SET NULL,
     lottery_code TEXT, -- Lotteria degli scontrini (8 caratteri)
     rt_receipt_number TEXT,

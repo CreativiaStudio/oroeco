@@ -1,7 +1,7 @@
 /** Configurazione cookie & sessione gestionale ORO&CO. */
 export const ADMIN_SESSION_COOKIE = "oroeco_admin_session";
 export const ADMIN_SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 ore
-export const ADMIN_OPERATORS = ["Renato", "Patrizia", "Zia"] as const;
+export const ADMIN_OPERATORS = ["Renato", "Patrizia", "Chiara"] as const;
 export type AdminOperatorName = (typeof ADMIN_OPERATORS)[number];
 
 export interface AdminSessionPayload {
